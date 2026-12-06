@@ -1,0 +1,2692 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Octopath TTRPG Campaign Chronicler</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #070b14;
+      color: #f1f5f9;
+    }
+    .font-octo { font-family: 'Cinzel', serif; }
+    .font-mono { font-family: 'JetBrains Mono', monospace; }
+    .octo-panel {
+      background: linear-gradient(145deg, #111827 0%, #0b1120 100%);
+      border: 1px solid rgba(217, 119, 6, 0.35);
+      box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.55);
+    }
+    .octo-card {
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(148, 163, 184, 0.18);
+    }
+    .octo-input {
+      background-color: #090e1a;
+      border: 1px solid #334155;
+      border-radius: 0.5rem;
+      padding: 0.35rem 0.6rem;
+      color: #f8fafc;
+      outline: none;
+    }
+    .octo-input:focus {
+      border-color: #f59e0b;
+    }
+    ::-webkit-scrollbar { width: 7px; height: 7px; }
+    ::-webkit-scrollbar-track { background: #070b14; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #d97706; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Top Navigation Header -->
+  <header class="bg-slate-950 border-b border-amber-500/35 px-4 py-3 sticky top-0 z-40 shadow-xl">
+    <div class="max-w-[1720px] mx-auto flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <a id="hub-back-link" href="index.html"
+          class="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-amber-300 text-xs font-extrabold transition">
+          🏰 Hub
+        </a>
+        <div class="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-400/50 flex items-center justify-center text-amber-300">
+          <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 2L4 5v6.1c0 5 3.4 9.7 8 10.9 4.6-1.2 8-5.9 8-10.9V5l-8-3z"/>
+          </svg>
+        </div>
+        <div>
+          <input id="campaign-title-input" type="text" value="Chronicles of Orsterra"
+            onchange="campaignState.title=this.value; saveCampaignState(false);"
+            class="font-octo text-base sm:text-lg font-extrabold tracking-wide text-amber-200 bg-transparent border-b border-transparent hover:border-amber-500/40 focus:border-amber-400 outline-none" />
+          <div class="flex items-center gap-2 text-[11px] text-slate-400">
+            <span id="header-party-summary" class="text-sky-300 font-semibold">Party Roster</span>
+            <span>•</span>
+            <span id="header-fund-summary" class="font-mono text-amber-300 font-bold">🍃 1,500 Leaves</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Primary Workspace Tabs -->
+      <nav id="primary-nav-tabs" class="flex flex-wrap items-center gap-1 bg-slate-900 p-1 rounded-xl border border-slate-800"></nav>
+
+      <!-- Backup & Import Controls -->
+      <div class="flex flex-wrap items-center gap-2">
+        <label class="cursor-pointer px-3 py-1.5 rounded-xl bg-sky-700 hover:bg-sky-600 text-white text-xs font-extrabold shadow transition flex items-center gap-1.5">
+          <span>📥 Load Campaign</span>
+          <input type="file" accept=".json,application/json" class="hidden" onchange="importCampaignJSON(event)" />
+        </label>
+        <button type="button" onclick="exportCampaignBackupJSON()"
+          class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold shadow transition">
+          💾 Save Backup
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Toast Banner -->
+  <div id="toast-banner" class="hidden fixed bottom-4 right-4 z-50 px-4 py-2.5 rounded-xl border text-xs font-bold shadow-2xl"></div>
+
+  <!-- Main Workspace -->
+  <main id="chronicler-workspace" class="flex-1 max-w-[1720px] w-full mx-auto p-4"></main>
+
+  <!-- Modal Backdrop -->
+  <div id="modal-backdrop" class="hidden fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-3 overflow-y-auto">
+    <div id="modal-content" class="w-full max-w-4xl bg-slate-950 text-slate-100 border-2 border-amber-500/50 rounded-2xl shadow-2xl p-4 sm:p-5 max-h-[92vh] overflow-y-auto"></div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // CONSTANTS, STORAGE & CORE CATALOGS
+    // =========================================================================
+    const CAMPAIGN_STORAGE_KEY = 'octopath_campaign_chronicler_state_v2';
+    const LEGACY_CAMPAIGN_STORAGE_KEY = 'octopath_campaign_chronicler_v1';
+    const ATLAS_STORAGE_KEY = 'octopath_story_world_atlas_v1';
+    const JOB_LIBRARY_STORAGE_KEY = 'octopath_ttrpg_job_library_v1';
+    const ATLAS_CHRONICLER_BC = typeof BroadcastChannel !== 'undefined'
+      ? new BroadcastChannel('octopath_atlas_chronicler_bridge_v1')
+      : null;
+
+    const TABS = [
+      { id: 'party',  icon: '🛡️', label: 'Party & Gear' },
+      { id: 'shops',  icon: '🛒', label: 'Shops & Cart' },
+      { id: 'chance', icon: '🎲', label: 'Chance Table' },
+      { id: 'link',   icon: '🔗', label: 'Battle Link' }
+    ];
+
+    const EQUIP_SLOTS = [
+      { key: 'weapon1',    label: 'Weapon 1',    isWeapon: true,  cat: 'Weapon' },
+      { key: 'weapon2',    label: 'Weapon 2',    isWeapon: true,  cat: 'Weapon' },
+      { key: 'weapon3',    label: 'Weapon 3',    isWeapon: true,  cat: 'Weapon' },
+      { key: 'weapon4',    label: 'Weapon 4',    isWeapon: true,  cat: 'Weapon' },
+      { key: 'shield',     label: 'Shield',      isWeapon: false, cat: 'Shield' },
+      { key: 'head',       label: 'Head',        isWeapon: false, cat: 'Head' },
+      { key: 'body',       label: 'Body',        isWeapon: false, cat: 'Body' },
+      { key: 'accessory1', label: 'Accessory 1', isWeapon: false, cat: 'Accessory' },
+      { key: 'accessory2', label: 'Accessory 2', isWeapon: false, cat: 'Accessory' },
+      { key: 'other',      label: 'Other',       isWeapon: false, cat: 'Other' }
+    ];
+
+    const CORE_JOBS = {
+      Neutral: {
+        name: 'Neutral', id: 'neutral', isUniversal: true,
+        hpPerLv: 0, spPerLv: 0, pAtkPerLv: 0, pDefPerLv: 0, eAtkPerLv: 0, eDefPerLv: 0, accPerLv: 0, evaPerLv: 0, crtPerLv: 0, spdPerLv: 0,
+        weapons: [],
+        skills: [{ name: 'First Breath', sp: 4, tags: [], desc: 'Self. Restore 1d6 + 5 HP.' }],
+        supportSkills: [{ id: 'sup_neutral_grit', name: 'Traveler’s Grit', unlockLv: 1, desc: 'You Gain +10 MaxHP.' }]
+      },
+      Warrior: {
+        name: 'Warrior', id: 'warrior', hpPerLv: 8, spPerLv: 6, pAtkPerLv: 0, pDefPerLv: 0, eAtkPerLv: 0, eDefPerLv: 0, accPerLv: 0, evaPerLv: 0, crtPerLv: 0, spdPerLv: 0,
+        weapons: ['sword', 'spear'],
+        skills: [
+          { name: 'Abide', sp: 4, tags: [], desc: 'Self. Gain 3 Turns of Lv1 PhysATK Up.' },
+          { name: 'Level Slash', sp: 12, tags: ['sword'], desc: 'AoE (Same). Deal 2d6 + PhysATK Damage.' },
+          { name: 'Spearhead', sp: 10, tags: ['spear'], desc: 'Single (Same). Deal 2d6 + PhysATK + Warrior Level. Gain Swift Action.' },
+          { name: 'Cross Strike', sp: 9, tags: ['sword'], desc: 'Single (Same). Deal 2d6 + PhysATK + (Warrior Level x 3).' }
+        ],
+        supportSkills: [
+          { id: 'sup_war_1', name: 'Defense Boost', unlockLv: 1, desc: 'Use BP to Defend (+1d6 PDEF/EDEF).' },
+          { id: 'sup_war_2', name: 'Steadied Stance', unlockLv: 4, desc: 'You Gain +5 PDEF.' }
+        ]
+      },
+      Dancer: {
+        name: 'Dancer', id: 'dancer', hpPerLv: 6, spPerLv: 9, pAtkPerLv: 0, pDefPerLv: 0, eAtkPerLv: 0, eDefPerLv: 0, accPerLv: 0, evaPerLv: 0, crtPerLv: 0, spdPerLv: 0,
+        weapons: ['dagger', 'fan'],
+        skills: [
+          { name: 'Lion Dance', sp: 6, tags: [], desc: 'Single (Any). Grant Target Lv1 PhysATK Up for 3 Turns.' },
+          { name: 'Moonlight Waltz', sp: 7, tags: ['dark'], desc: 'Single (Diff). Deal 2d6 + ElemATK + (Dancer Level x 3).' },
+          { name: 'Bewildering Grace', sp: 25, tags: [], desc: 'Trigger 1–4 random effects based on BP boosted.' }
+        ],
+        supportSkills: [{ id: 'sup_dan_1', name: 'Back-up (Physical)', unlockLv: 1, desc: 'Summon Friendly NPC on Clean-Up Phase.' }]
+      },
+      Apothecary: {
+        name: 'Apothecary', id: 'apothecary', hpPerLv: 8, spPerLv: 7, pAtkPerLv: 0, pDefPerLv: 0, eAtkPerLv: 0, eDefPerLv: 0, accPerLv: 0, evaPerLv: 0, crtPerLv: 0, spdPerLv: 0,
+        weapons: ['axe', 'tome'],
+        skills: [
+          { name: 'First Aid', sp: 4, tags: [], desc: 'Single (Same). Restore 2d6 + ElemDEF + (Apothecary Level x 3).' },
+          { name: 'Amputation', sp: 10, tags: ['axe'], desc: 'Single (Same). Deal 2d6 + PhysATK + (Apothecary Level x 3).' },
+          { name: 'Rehabilitate', sp: 10, tags: [], desc: 'Single (Any). Cure ailments & grant immunity for 3 Turns.' }
+        ],
+        supportSkills: [{ id: 'sup_apo_1', name: 'Hale and Hearty', unlockLv: 4, desc: 'You Gain +20 MaxHP.' }]
+      },
+      Thief: {
+        name: 'Thief', id: 'thief', hpPerLv: 6, spPerLv: 6, pAtkPerLv: 0, pDefPerLv: 0, eAtkPerLv: 0, eDefPerLv: 0, accPerLv: 0, evaPerLv: 0, crtPerLv: 0, spdPerLv: 0,
+        weapons: ['sword', 'dagger'],
+        skills: [
+          { name: 'HP Thief', sp: 6, tags: ['dagger'], desc: 'Single (Same). Deal 2d6 + PhysATK + (Thief Level x 2) & Heal.' },
+          { name: 'SP Thief', sp: 6, tags: ['dagger'], desc: 'Single (Same). Deal 2d6 + PhysATK + (Thief Level x 2) & Restore SP.' }
+        ],
+        supportSkills: [{ id: 'sup_thf_1', name: 'Fleetfoot', unlockLv: 4, desc: 'You Gain +5 SPD.' }]
+      },
+      Hunter: {
+        name: 'Hunter', id: 'hunter', hpPerLv: 7, spPerLv: 6, pAtkPerLv: 0, pDefPerLv: 0, eAtkPerLv: 0, eDefPerLv: 0, accPerLv: 0, evaPerLv: 0, crtPerLv: 0, spdPerLv: 0,
+        weapons: ['axe', 'bow'],
+        skills: [
+          { name: 'Rain of Arrows', sp: 14, tags: ['bow'], desc: 'Single (Diff). Deal 2d6 + PhysATK + (Hunter Level x 2).' },
+          { name: 'True Strike', sp: 10, tags: ['bow'], desc: 'Single (Diff). Deal 2d6 + PhysATK + (Hunter Level x 2). +2 Crit.' }
+        ],
+        supportSkills: [{ id: 'sup_hun_1', name: 'Critical Eye', unlockLv: 4, desc: 'You Gain +1 CRT.' }]
+      },
+      Cleric: {
+        name: 'Cleric', id: 'cleric', hpPerLv: 6, spPerLv: 8, pAtkPerLv: 0, pDefPerLv: 0, eAtkPerLv: 0, eDefPerLv: 0, accPerLv: 0, evaPerLv: 0, crtPerLv: 0, spdPerLv: 0,
+        weapons: ['staff', 'fan'],
+        skills: [
+          { name: 'Heal Wounds', sp: 8, tags: [], desc: 'AoE (Area). Heal 2d6 + ElemDEF to each Target.' },
+          { name: 'Holy Light', sp: 6, tags: ['light'], desc: 'Single (Diff). Deal 2d6 + ElemATK + (Cleric Level x 3).' }
+        ],
+        supportSkills: [{ id: 'sup_cle_1', name: 'Inner Strength', unlockLv: 4, desc: 'You Gain +20 MaxSP.' }]
+      },
+      Scholar: {
+        name: 'Scholar', id: 'scholar', hpPerLv: 6, spPerLv: 9, pAtkPerLv: 0, pDefPerLv: 0, eAtkPerLv: 0, eDefPerLv: 0, accPerLv: 0, evaPerLv: 0, crtPerLv: 0, spdPerLv: 0,
+        weapons: ['staff', 'tome'],
+        skills: [
+          { name: 'Analyse', sp: 1, tags: [], desc: 'Reveal Enemy Weaknesses & HP.' },
+          { name: 'Fireball', sp: 12, tags: ['fire'], desc: 'AoE (Diff). Deal 2d6 + ElemATK Damage.' },
+          { name: 'Icewind', sp: 12, tags: ['ice'], desc: 'AoE (Diff). Deal 2d6 + ElemATK Damage.' },
+          { name: 'Lightning Bolt', sp: 12, tags: ['lightning'], desc: 'AoE (Diff). Deal 2d6 + ElemATK Damage.' }
+        ],
+        supportSkills: [{ id: 'sup_sch_1', name: 'Elemental Augmentation', unlockLv: 4, desc: 'You Gain +5 ElemATK.' }]
+      },
+      Merchant: {
+        name: 'Merchant', id: 'merchant', hpPerLv: 7, spPerLv: 7, pAtkPerLv: 0, pDefPerLv: 0, eAtkPerLv: 0, eDefPerLv: 0, accPerLv: 0, evaPerLv: 0, crtPerLv: 0, spdPerLv: 0,
+        weapons: ['spear', 'bow'],
+        skills: [
+          { name: 'Tradewinds', sp: 7, tags: ['wind'], desc: 'Single (Diff). Deal 2d6 + ElemATK + (Merchant Level x 3).' },
+          { name: 'Donate BP', sp: 3, tags: [], desc: 'Grant Target Ally +1 BP.' }
+        ],
+        supportSkills: [{ id: 'sup_mer_1', name: 'Grows On Trees', unlockLv: 1, desc: 'Once Per Session, You Find (Merchant Level x 100) Leaves.' }]
+      }
+    };
+
+    // =========================================================================
+    // TAB 4: LIVE BATTLE SHEET LINK & PLAYER COMPANION SYNC
+    // =========================================================================
+    const CHRONICLER_CLIENT_ID = 'chr_' + Math.random().toString(36).slice(2, 10);
+    const chroniclerLinkBC = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('octopath_chronicler_battle_link_v1') : null;
+    const playerCompanionBC = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('octopath_player_party_sync_v1') : null;
+    function normalizeLinkCode(raw) {
+      const clean = String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (!clean) return 'OCTO-1234';
+      return clean.startsWith('OCTO') ? `OCTO-${clean.slice(4, 8)}` : `OCTO-${clean.slice(0, 4)}`;
+    }
+    function detectSuiteRoomCode() {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('room')) return normalizeLinkCode(params.get('room'));
+      try {
+        const cfg = JSON.parse(localStorage.getItem('octopath_suite_config_v1') || '{}');
+        if (cfg.roomCode) return normalizeLinkCode(cfg.roomCode);
+      } catch (e) {}
+      return normalizeLinkCode(localStorage.getItem('octopath_room_code') || 'OCTO-1234');
+    }
+    let battleLinkRoomCode = detectSuiteRoomCode();
+    let battleLinkAutoSync = true;
+    let battleLinkMqtt = null;
+    let battleLinkMqttReady = false;
+
+    function broadcastRosterToPlayerCompanions() {
+      const pkt = {
+        type: 'DM_ROSTER_LIST',
+        sender: CHRONICLER_CLIENT_ID,
+        roomCode: battleLinkRoomCode,
+        jobLibrary,
+        roster: campaignState.party || []
+      };
+      if (playerCompanionBC) { try { playerCompanionBC.postMessage(pkt); } catch (e) {} }
+      if (battleLinkMqtt && battleLinkMqttReady) {
+        try { battleLinkMqtt.publish(`octopath_ttrpg_party/${battleLinkRoomCode}`, JSON.stringify(pkt), { qos: 0 }); } catch (e) {}
+      }
+    }
+
+    function handleIncomingPlayerCompanionPacket(pkt) {
+      if (!pkt || pkt.sender === CHRONICLER_CLIENT_ID || pkt.roomCode !== battleLinkRoomCode) return;
+      if (pkt.type === 'PLAYER_REQUEST_ROSTER') {
+        broadcastRosterToPlayerCompanions();
+        return;
+      }
+      if (pkt.type === 'PLAYER_CHAR_UPDATE' && pkt.traveler && pkt.targetChroniclerId) {
+        const idx = (campaignState.party || []).findIndex(p => p.id === pkt.targetChroniclerId);
+        if (idx === -1) return;
+        const updated = normalizeTravelerRecord({ ...pkt.traveler, id: pkt.targetChroniclerId });
+        campaignState.party[idx] = updated;
+        try { localStorage.setItem(CAMPAIGN_STORAGE_KEY, JSON.stringify(campaignState)); } catch (e) {}
+        updateHeaderSummaries();
+        if (activeTab === 'party') renderWorkspace();
+        if (battleLinkAutoSync) pushProtagonistsToBattleSheet(false);
+        showToast(`🧭 Synced "${updated.name}" update from Player Companion!`, 'info');
+      }
+    }
+
+    if (playerCompanionBC) playerCompanionBC.onmessage = (ev) => handleIncomingPlayerCompanionPacket(ev.data);
+
+    function pushProtagonistsToBattleSheet(addMissing = false) {
+      const pkt = {
+        type: 'CHRONICLER_PROTAGONISTS_SYNC',
+        sender: CHRONICLER_CLIENT_ID,
+        roomCode: battleLinkRoomCode,
+        addMissing,
+        jobLibrary,
+        protagonists: (campaignState.party || []).map(p => ({
+          ...p,
+          job: String(p.job || 'Warrior').toLowerCase(),
+          secondaryJob: !p.secondaryJob || p.secondaryJob === 'None' ? 'none' : String(p.secondaryJob).toLowerCase()
+        }))
+      };
+      if (chroniclerLinkBC) { try { chroniclerLinkBC.postMessage(pkt); } catch (e) {} }
+      if (battleLinkMqtt && battleLinkMqttReady) {
+        try { battleLinkMqtt.publish(`octopath_ttrpg_chronicler/${battleLinkRoomCode}`, JSON.stringify(pkt), { qos: 0 }); } catch (e) {}
+      }
+      broadcastRosterToPlayerCompanions();
+      showToast(`🔗 Pushed ${pkt.protagonists.length} Protagonist(s) to Battle Sheet & Players (${battleLinkRoomCode})!`, 'success');
+    }
+
+    function connectBattleLinkMqtt(code) {
+      battleLinkRoomCode = normalizeLinkCode(code);
+      localStorage.setItem('octopath_room_code', battleLinkRoomCode);
+      const hubLink = document.getElementById('hub-back-link');
+      if (hubLink) hubLink.href = `index.html?mode=dm&room=${encodeURIComponent(battleLinkRoomCode)}`;
+      if (battleLinkMqtt) { try { battleLinkMqtt.end(true); } catch (e) {} }
+      battleLinkMqttReady = false;
+      if (typeof mqtt !== 'undefined') {
+        try {
+          battleLinkMqtt = mqtt.connect('wss://broker.emqx.io:8084/mqtt', { clientId: 'octo_chr_' + Math.random().toString(36).slice(2, 8), clean: true });
+          battleLinkMqtt.on('connect', () => {
+            battleLinkMqttReady = true;
+            battleLinkMqtt.subscribe(`octopath_ttrpg_party/${battleLinkRoomCode}`);
+            broadcastRosterToPlayerCompanions();
+            if (activeTab === 'link') renderWorkspace();
+          });
+          battleLinkMqtt.on('message', (topic, payload) => {
+            try {
+              const pkt = JSON.parse(payload.toString());
+              if (topic.startsWith('octopath_ttrpg_party/')) handleIncomingPlayerCompanionPacket(pkt);
+            } catch (e) {}
+          });
+        } catch (e) {}
+      }
+      if (activeTab === 'link') renderWorkspace();
+    }
+
+    const PATH_ACTION_GROUPS = [
+      {
+        title: '🔍 Information & Secrets',
+        color: 'text-sky-300',
+        actions: [
+          { key: 'inquire',    label: '🌿 Inquire (Apothecary)' },
+          { key: 'remedy',     label: '🌿 Remedy (Apothecary)' },
+          { key: 'bribe',      label: '⚔️ Bribe (Warrior)' },
+          { key: 'challenge',  label: '⚔️ Challenge (Warrior)' },
+          { key: 'allure',     label: '💃 Allure (Dancer)' },
+          { key: 'coerce',     label: '✨ Coerce (Cleric)' },
+          { key: 'scrutinize', label: '📖 Scrutinize (Scholar)' }
+        ]
+      },
+      {
+        title: '🎒 Held Items & Leaves',
+        color: 'text-amber-300',
+        actions: [
+          { key: 'purchase', label: '🪙 Purchase (Merchant)' },
+          { key: 'steal',    label: '🗡️ Steal (Thief)' },
+          { key: 'mug',      label: '📖 Mug (Scholar)' },
+          { key: 'entreat',  label: '💃 Entreat (Dancer)' }
+        ]
+      },
+      {
+        title: '🤝 Recruiting & Field Actions',
+        color: 'text-emerald-300',
+        actions: [
+          { key: 'guide',    label: '✨ Guide (Cleric)' },
+          { key: 'hire',     label: '🪙 Hire (Merchant)' },
+          { key: 'befriend', label: '🏹 Befriend (Hunter)' },
+          { key: 'provoke',  label: '🏹 Provoke (Hunter)' },
+          { key: 'ambush',   label: '🗡️ Ambush (Thief)' }
+        ]
+      }
+    ];
+
+    function createDefaultPathActions() {
+      return {
+        inquire: 'Does not hold information.',
+        remedy: 'Does not require healing.',
+        bribe: 'Cannot be bribed.',
+        challenge: 'Does not wish to duel.',
+        allure: 'Cannot be allured.',
+        coerce: 'Does not hold hidden information.',
+        scrutinize: 'Nothing further to uncover.',
+        purchase: 'Has nothing for sale.',
+        steal: 'Has nothing to steal.',
+        mug: 'Carries no valuables.',
+        entreat: 'Has nothing to gift.',
+        guide: 'Cannot be guided.',
+        hire: 'Cannot be hired.',
+        befriend: 'Cannot be befriended.',
+        provoke: 'Cannot be provoked.',
+        ambush: 'Not a hostile patrol.'
+      };
+    }
+
+    // =========================================================================
+    // DEFAULT DATA FACTORIES
+    // =========================================================================
+    function createDefaultShops() {
+      return {
+        blacksmith: [
+          { id: 'sh_b1', name: 'Iron Broadsword',    slotType: 'Weapon',    weaponType: 'Sword', price: 450, notes: 'Sturdy forged blade.', stats: { patk: 6, eatk: 0, pdef: 0, edef: 0, acc: 1, eva: 0, spd: 0, crit: 0 } },
+          { id: 'sh_b2', name: 'Oak Quarterstaff',   slotType: 'Weapon',    weaponType: 'Staff', price: 420, notes: 'Focuses elemental spells.', stats: { patk: 2, eatk: 7, pdef: 0, edef: 1, acc: 0, eva: 0, spd: 0, crit: 0 } },
+          { id: 'sh_b3', name: 'Kite Shield',        slotType: 'Shield',    weaponType: 'None',  price: 520, notes: 'Reliable steel defense.', stats: { patk: 0, eatk: 0, pdef: 5, edef: 2, acc: 0, eva: -1, spd: 0, crit: 0 } },
+          { id: 'sh_b4', name: 'Traveler’s Hood',    slotType: 'Head',      weaponType: 'None',  price: 300, notes: 'Light hooded cloak.', stats: { patk: 0, eatk: 0, pdef: 2, edef: 3, acc: 0, eva: 1, spd: 0, crit: 0 } },
+          { id: 'sh_b5', name: 'Chainmail Vest',     slotType: 'Body',      weaponType: 'None',  price: 780, notes: 'Solid torso protection.', stats: { patk: 0, eatk: 0, pdef: 7, edef: 2, acc: 0, eva: 0, spd: 0, crit: 0 } },
+          { id: 'sh_b6', name: 'Empowering Bracelet',slotType: 'Accessory', weaponType: 'None',  price: 650, notes: 'Boosts physical might.', stats: { patk: 3, eatk: 0, pdef: 0, edef: 0, acc: 0, eva: 0, spd: 1, crit: 1 } }
+        ],
+        provisioner: [
+          { id: 'sh_p1', name: 'Healing Grape',         slotType: 'Consumable', weaponType: 'None', price: 50,  notes: 'Restores 30 HP to one ally.', stats: {} },
+          { id: 'sh_p2', name: 'Inspiriting Plum',      slotType: 'Consumable', weaponType: 'None', price: 80,  notes: 'Restores 15 SP to one ally.', stats: {} },
+          { id: 'sh_p3', name: 'Olive of Life',         slotType: 'Consumable', weaponType: 'None', price: 300, notes: 'Revives a fallen ally with 25% HP.', stats: {} },
+          { id: 'sh_p4', name: 'Energizing Pomegranate',slotType: 'Consumable', weaponType: 'None', price: 400, notes: 'Restores +1 BP to an ally.', stats: {} },
+          { id: 'sh_p5', name: 'Herb of Awakening',     slotType: 'Consumable', weaponType: 'None', price: 60,  notes: 'Cures Sleep & Confusion.', stats: {} },
+          { id: 'sh_p6', name: 'Warding Talisman',      slotType: 'Accessory',  weaponType: 'None', price: 480, notes: 'Sold by local apothecaries to ward dark magic.', stats: { patk: 0, eatk: 0, pdef: 0, edef: 4, acc: 0, eva: 0, spd: 0, crit: 0 } }
+        ],
+        tavern: [
+          { id: 'sh_t1', name: 'Frost-Venison Stew Ration', slotType: 'Consumable', weaponType: 'None', price: 45, notes: 'Grants +2 P.DEF & Cold Resistance for the next trek.', stats: {} },
+          { id: 'sh_t2', name: 'Emberleaf Spiced Cider',    slotType: 'Consumable', weaponType: 'None', price: 30, notes: 'Grants +2 CHA until next rest.', stats: {} }
+        ]
+      };
+    }
+
+    function createDefaultChanceTables() {
+      return {
+        bewilderingGrace: [
+          { id: 'bg1', tier: 'Common',    type: 'positive', text: 'Soothing Breeze — Restore 2d6 + 10 HP to all allies.' },
+          { id: 'bg2', tier: 'Common',    type: 'positive', text: 'Spark of Inspiration — Restore 10 SP to the caster.' },
+          { id: 'bg3', tier: 'Common',    type: 'negative', text: 'Footing Slips — Caster loses 1 BP.' },
+          { id: 'bg4', tier: 'Uncommon',  type: 'positive', text: 'Rhythmic Surge — Grant +1 BP to all allies.' },
+          { id: 'bg5', tier: 'Uncommon',  type: 'negative', text: 'Noxious Fumes — Inflict Poison (Lv.1, 2 turns) on everyone.' },
+          { id: 'bg6', tier: 'Rare',      type: 'positive', text: 'Shattering Aria — Reduce all enemies’ Shields by 2!' },
+          { id: 'bg7', tier: 'Rare',      type: 'negative', text: 'Wildfire Mishap — Deal 2d6 Fire damage to all allies.' },
+          { id: 'bg8', tier: 'Legendary', type: 'positive', text: 'Sealticge’s Jackpot — Full HP/SP restore, +3 BP to party, and 2× EXP!' }
+        ],
+        concoctBases: [
+          { id: 'cb_soothing_seed',   name: 'Soothing Seed',   polarity: 'positive', scope: 'Single Ally', stock: 3, desc: 'Single-target healing or curative salve.' },
+          { id: 'cb_purifying_dust',  name: 'Purifying Dust',  polarity: 'positive', scope: 'All Allies',  stock: 2, desc: 'Party-wide healing or supportive mist.' },
+          { id: 'cb_injurious_seed',  name: 'Injurious Seed',  polarity: 'negative', scope: 'Single Foe',  stock: 3, desc: 'Single-target elemental toxin or debuff.' },
+          { id: 'cb_ruinous_dust',    name: 'Ruinous Dust',    polarity: 'negative', scope: 'All Foes',    stock: 2, desc: 'AoE elemental hazard or affliction cloud.' }
+        ],
+        concoctReagents: [
+          { id: 'cr_grape',       name: 'Essence of Grape',       stock: 4, posEffect: 'Restore 35 HP', negEffect: 'Deal 2d6 Wind damage' },
+          { id: 'cr_plum',        name: 'Essence of Plum',        stock: 4, posEffect: 'Restore 20 SP', negEffect: 'Drain 10 SP & inflict Silence (1t)' },
+          { id: 'cr_pomegranate', name: 'Essence of Pomegranate', stock: 2, posEffect: 'Grant +1 BP',   negEffect: 'Inflict SPD Down Lv.2 (2t)' },
+          { id: 'cr_noxious',     name: 'Noxious Root',           stock: 3, posEffect: 'Cure Poison & grant Rehab (2t)', negEffect: 'Deal 2d6 Dark + Poison Lv.2 (3t)' },
+          { id: 'cr_ember',       name: 'Crimson Emberleaf',      stock: 3, posEffect: 'Grant P.ATK & E.ATK Up Lv.1 (3t)', negEffect: 'Deal 2d6 Fire + Burn Lv.1 (2t)' }
+        ],
+        savedRecipes: [
+          { id: 'rec_1', name: 'Energizing Party Mist', baseName: 'Purifying Dust', reagents: ['Essence of Pomegranate'], effect: 'All Allies: Grant +1 BP' }
+        ],
+        caits: [
+          { id: 'cait1', name: 'Cait',          weight: 45, hp: 10, shields: 2, weaknesses: 'Sword, Dagger, Fire', exp: 300,  leaves: 600,  note: 'High EVA; flees on Turn 2!' },
+          { id: 'cait2', name: 'Cultured Cait', weight: 25, hp: 25, shields: 3, weaknesses: 'Spear, Bow, Ice',     exp: 750,  leaves: 1500, note: 'Use Soulstones or guaranteed hits.' },
+          { id: 'cait3', name: 'Chubby Cait',   weight: 10, hp: 80, shields: 5, weaknesses: 'Axe, Staff, Light',   exp: 2000, leaves: 4000, note: 'Legendary payout if broken!' },
+          { id: 'cait4', name: 'Octopuff',      weight: 20, hp: 16, shields: 3, weaknesses: 'Polearm, Lightning',  exp: 500,  leaves: 900,  note: 'Grants bonus JP / skill mastery.' }
+        ],
+        lootTable: [
+          { id: 'lt1', tier: 'Low',  name: 'Pouch of 150 Leaves',   category: 'Leaves',     leaves: 150,  desc: 'Coin purse tucked in a crate.' },
+          { id: 'lt2', tier: 'Low',  name: 'Healing Grape (M)',     category: 'Consumable', leaves: 0,    desc: 'Restores 60 HP to one ally.' },
+          { id: 'lt3', tier: 'Mid',  name: 'Energizing Pomegranate',category: 'Consumable', leaves: 0,    desc: 'Restores +1 BP in battle.' },
+          { id: 'lt4', tier: 'Mid',  name: 'Silver-Inlaid Ring',    category: 'Accessory',  leaves: 450,  desc: '+2 E.DEF, +1 CHA.' },
+          { id: 'lt5', tier: 'High', name: 'Forbidden Relic Chest', category: 'Leaves',     leaves: 1200, desc: 'Contains 1,200 Leaves & ancient crest.' }
+        ],
+        roadEvents: [
+          { id: 're1', title: 'Wandering Peddler', desc: 'A merchant offers 20% off Healing Grapes & Inspiriting Plums before dusk.' },
+          { id: 're2', title: 'Injured Pilgrim',   desc: 'An Apothecary using Remedy heals the traveler and learns a secret shortcut.' },
+          { id: 're3', title: 'Sudden Blizzard / Squall', desc: 'Visibility drops; party must pass a PER/Survival check or lose 10 SP.' },
+          { id: 're4', title: 'Bandit Ambush!',    desc: 'Highwaymen block the pass—Thief Ambush can seize a surprise turn.' }
+        ],
+        customTables: [
+          {
+            id: 'ct1',
+            name: 'Tavern Rumors & Bounties',
+            entries: [
+              { id: 'cte1', text: 'A Cait was spotted near the old watchtower at twilight.' },
+              { id: 'cte2', text: 'The local blacksmith is paying 400 Leaves for Iron Ore.' },
+              { id: 'cte3', text: 'Guards whisper of a secret door behind the cathedral altar.' }
+            ]
+          }
+        ],
+        history: []
+      };
+    }
+
+    function createEmptyEquip() {
+      const eq = {};
+      EQUIP_SLOTS.forEach(s => {
+        eq[s.key] = { name: '', patk: 0, eatk: 0, pdef: 0, edef: 0, acc: 0, eva: 0, spd: 0, crit: 0, notes: '' };
+      });
+      return eq;
+    }
+
+    function createDefaultCampaignState() {
+      const olberic = normalizeTravelerRecord({
+        id: 'trav_olberic', name: 'Olberic', job: 'Warrior', jobLevel: 2, secondaryJob: 'None', secondaryJobLevel: 1,
+        leaves: 650, exp: 120,
+        stats: { str: 12, dex: 10, int: 8, cha: 10, per: 10, lck: 9 },
+        equipment: {
+          ...createEmptyEquip(),
+          weapon1: { name: 'Iron Broadsword', patk: 6, eatk: 0, pdef: 0, edef: 0, acc: 1, eva: 0, spd: 0, crit: 0, notes: '' }
+        }
+      });
+      const ophilia = normalizeTravelerRecord({
+        id: 'trav_ophilia', name: 'Ophilia', job: 'Cleric', jobLevel: 2, secondaryJob: 'None', secondaryJobLevel: 1,
+        leaves: 550, exp: 120,
+        stats: { str: 8, dex: 9, int: 12, cha: 12, per: 11, lck: 10 },
+        equipment: {
+          ...createEmptyEquip(),
+          weapon1: { name: 'Oak Quarterstaff', patk: 2, eatk: 7, pdef: 0, edef: 1, acc: 0, eva: 0, spd: 0, crit: 0, notes: '' }
+        }
+      });
+      return {
+        title: 'Chronicles of Orsterra',
+        partyFund: 1500,
+        party: [olberic, ophilia],
+        pooledGear: [
+          { id: 'pg1', name: 'Hunter’s Shortbow', slotType: 'Weapon', weaponType: 'Bow', notes: 'Light recurve bow.', stats: { patk: 5, eatk: 0, pdef: 0, edef: 0, acc: 2, eva: 0, spd: 1, crit: 1 } },
+          { id: 'pg2', name: 'Buckler', slotType: 'Shield', weaponType: 'None', notes: 'Small agile shield.', stats: { patk: 0, eatk: 0, pdef: 3, edef: 1, acc: 0, eva: 1, spd: 0, crit: 0 } }
+        ],
+        pooledItems: [
+          { id: 'pi1', name: 'Healing Grape', category: 'Consumable', qty: 4, notes: 'Restores 30 HP to one ally.' },
+          { id: 'pi2', name: 'Inspiriting Plum', category: 'Consumable', qty: 2, notes: 'Restores 15 SP to one ally.' }
+        ],
+        shops: createDefaultShops(),
+        chanceTables: createDefaultChanceTables(),
+        activeStoryArcId: 'arc_default_1',
+        storyArcs: [
+          {
+            id: 'arc_default_1',
+            title: 'The Kindling of the Sacred Flame',
+            subtitle: 'Prologue • Flamesgrace (Frostlands)',
+            status: 'In Progress',
+            overview: 'Escort the Flamebearer toward the Frostlands cathedral and investigate rumors of the Scarlet Wings.',
+            tutorialChecklist: [],
+            chapters: [
+              {
+                id: 'ch_default_1',
+                title: '[CH1 S1] Gathering at the Hearth',
+                status: 'In Progress',
+                summary: 'The Travelers cross paths at the tavern before heading toward the Cathedral steps.',
+                dmNotes: 'Introduce each character’s Path Action and let them question locals.',
+                steerPrompt: '',
+                steerResult: '',
+                branches: []
+              }
+            ]
+          }
+        ],
+        influenceGrades: { wealth: 1, power: 1, fame: 1 },
+        journalNotes: 'Session 1: The party met at the tavern in Cobbleston and agreed to split travel costs using the Party Fund.',
+        activeMapId: 'map_default_1',
+        selectedPinId: 'pin_def_1',
+        showPartyMarker: true,
+        activeMapId: 'map_default_1',
+        selectedPinId: 'pin_def_1',
+        maps: [],
+        npcs: []
+      };
+    }
+
+    if (ATLAS_CHRONICLER_BC) {
+      ATLAS_CHRONICLER_BC.onmessage = (ev) => {
+        const pkt = ev.data;
+        if (!pkt || pkt.type !== 'ATLAS_RECRUIT_NPC' || !pkt.traveler) return;
+        const trav = normalizeTravelerRecord(pkt.traveler);
+        trav.id = 'trav_npc_' + Date.now().toString(36);
+        campaignState.party.push(trav);
+        saveCampaignState(true);
+        if (activeTab === 'party') renderWorkspace();
+        showToast(`🤝 Recruited "${trav.name}" from Story & World Atlas!`, 'success');
+      };
+    }
+
+    // =========================================================================
+    // RUNTIME STATE & JOB LIBRARY
+    // =========================================================================
+    function buildInitialJobLibrary() {
+      const merged = JSON.parse(JSON.stringify(CORE_JOBS));
+      try {
+        const raw = localStorage.getItem(JOB_LIBRARY_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          const dict = (parsed && parsed.jobs && typeof parsed.jobs === 'object') ? parsed.jobs : parsed;
+          if (dict && typeof dict === 'object') {
+            Object.entries(dict).forEach(([k, v]) => {
+              if (k === 'none' || !v || typeof v !== 'object') return;
+              const label = String(v.label || v.name || k).trim();
+              const canon = Object.keys(merged).find(mk => mk.toLowerCase() === label.toLowerCase()) || label;
+              merged[canon] = {
+                ...(merged[canon] || {}),
+                ...v,
+                id: v.id || canon.toLowerCase(),
+                name: canon,
+                label: canon,
+                skills: Array.isArray(v.learnableSkills) ? v.learnableSkills.map(sk => ({
+                  name: sk.name || 'Skill',
+                  sp: sk.spCost ?? sk.sp ?? 0,
+                  tags: Array.isArray(sk.damageTypes) ? [...sk.damageTypes] : (Array.isArray(sk.tags) ? [...sk.tags] : []),
+                  desc: sk.details ?? sk.desc ?? ''
+                })) : (merged[canon]?.skills || []),
+                supportSkills: Array.isArray(v.supportSkills) ? v.supportSkills.map(ss => ({
+                  id: ss.id || ('sup_' + Math.random().toString(36).slice(2, 6)),
+                  name: ss.name || 'Support Skill',
+                  unlockLv: ss.unlockLevel ?? ss.unlockLv ?? 1,
+                  desc: ss.details ?? ss.desc ?? ''
+                })) : (merged[canon]?.supportSkills || [])
+              };
+            });
+          }
+        }
+      } catch (e) {}
+      return merged;
+    }
+
+    let jobLibrary = buildInitialJobLibrary();
+
+    function resolveCanonicalJobName(rawName) {
+      const clean = String(rawName || '').trim();
+      if (!clean || clean.toLowerCase() === 'none') return 'None';
+      const low = clean.toLowerCase();
+      const found = Object.keys(jobLibrary).find(k =>
+        k.toLowerCase() === low ||
+        String(jobLibrary[k]?.id || '').toLowerCase() === low ||
+        String(jobLibrary[k]?.label || '').toLowerCase() === low
+      );
+      if (found) return found;
+      return clean.charAt(0).toUpperCase() + clean.slice(1);
+    }
+
+    function mergeExternalJobLibrary(extLib) {
+      if (!extLib || typeof extLib !== 'object') return;
+      const dict = (extLib.jobs && typeof extLib.jobs === 'object') ? extLib.jobs : extLib;
+      Object.entries(dict).forEach(([k, v]) => {
+        if (k === 'none' || !v || typeof v !== 'object') return;
+        const label = String(v.label || v.name || k).trim();
+        const canon = resolveCanonicalJobName(label);
+        jobLibrary[canon] = {
+          ...(jobLibrary[canon] || {}),
+          ...v,
+          id: v.id || canon.toLowerCase(),
+          name: canon,
+          label: canon,
+          skills: Array.isArray(v.learnableSkills) ? v.learnableSkills.map(sk => ({
+            name: sk.name || 'Skill',
+            sp: sk.spCost ?? sk.sp ?? 0,
+            tags: Array.isArray(sk.damageTypes) ? [...sk.damageTypes] : (Array.isArray(sk.tags) ? [...sk.tags] : []),
+            desc: sk.details ?? sk.desc ?? ''
+          })) : (jobLibrary[canon]?.skills || []),
+          supportSkills: Array.isArray(v.supportSkills) ? v.supportSkills.map(ss => ({
+            id: ss.id || ('sup_' + Math.random().toString(36).slice(2, 6)),
+            name: ss.name || 'Support Skill',
+            unlockLv: ss.unlockLevel ?? ss.unlockLv ?? 1,
+            desc: ss.details ?? ss.desc ?? ''
+          })) : (jobLibrary[canon]?.supportSkills || [])
+        };
+      });
+      try { localStorage.setItem(JOB_LIBRARY_STORAGE_KEY, JSON.stringify(jobLibrary)); } catch (e) {}
+    }
+
+    let activeTab = 'party';
+    let activeShopSubTab = 'blacksmith';
+    let shopSearchQuery = '';
+    let shopCategoryFilter = 'All';
+    let shopWeaponTypeFilter = 'All';
+    let showAddShopStockForm = false;
+
+    let shopCart = [];
+    let shopVoucherFlat = 0;
+    let shopVoucherLabel = '';
+    let shopDiscountPct = 0;
+    let shopPayerId = 'partyFund';
+
+    let activeChanceSubTab = 'bewildering';
+    let concoctSelectedBaseId = null;
+    let concoctSelectedReagentIds = [];
+    let concoctConsumeOnBrew = true;
+
+    let activeSheetCharId = null;
+    let activeSheetCustomSkillTags = [];
+
+    // =========================================================================
+    // NORMALIZATION & STATS HELPERS
+    // =========================================================================
+    function normalizeStatBlock(raw) {
+      const s = raw || {};
+      return {
+        patk: Number(s.patk ?? s.pAtk ?? 0) || 0,
+        eatk: Number(s.eatk ?? s.eAtk ?? 0) || 0,
+        pdef: Number(s.pdef ?? s.pDef ?? 0) || 0,
+        edef: Number(s.edef ?? s.eDef ?? 0) || 0,
+        acc:  Number(s.acc  ?? 0) || 0,
+        eva:  Number(s.eva  ?? 0) || 0,
+        spd:  Number(s.spd  ?? 0) || 0,
+        crit: Number(s.crit ?? s.crt ?? 0) || 0
+      };
+    }
+
+    function normalizeGearEntry(g, defaultSlot = 'Weapon') {
+      const rawSlot = String(g?.slotType || g?.slotCategory || g?.category || defaultSlot).trim();
+      const capSlot = rawSlot ? (rawSlot.charAt(0).toUpperCase() + rawSlot.slice(1).toLowerCase()) : 'Weapon';
+      return {
+        id: g?.id || ('gear_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6)),
+        name: String(g?.name || 'Unnamed Gear').trim(),
+        slotType: ['Weapon', 'Shield', 'Head', 'Body', 'Accessory', 'Other', 'Consumable'].includes(capSlot) ? capSlot : 'Weapon',
+        weaponType: String(g?.weaponType || 'None').trim(),
+        price: Math.max(0, Number(g?.price ?? 0) || 0),
+        notes: String(g?.notes || g?.details || '').trim(),
+        stats: normalizeStatBlock(g?.stats || g)
+      };
+    }
+
+    function detectPreferredSlotForGear(char, gear) {
+      const st = String(gear?.slotType || '').toLowerCase();
+      if (st === 'shield') return 'shield';
+      if (st === 'head') return 'head';
+      if (st === 'body') return 'body';
+      if (st === 'other') return 'other';
+      if (st === 'accessory') {
+        if (!String(char?.equipment?.accessory1?.name || '').trim()) return 'accessory1';
+        if (!String(char?.equipment?.accessory2?.name || '').trim()) return 'accessory2';
+        return 'accessory1';
+      }
+      const wKeys = ['weapon1', 'weapon2', 'weapon3', 'weapon4'];
+      const emptyW = wKeys.find(k => !String(char?.equipment?.[k]?.name || '').trim());
+      return emptyW || 'weapon1';
+    }
+
+    function normalizeTravelerRecord(raw) {
+      const c = (raw && raw.character && typeof raw.character === 'object') ? raw.character : (raw || {});
+      const eq = createEmptyEquip();
+      if (c.equipment && typeof c.equipment === 'object') {
+        EQUIP_SLOTS.forEach(s => {
+          const srcSlot = c.equipment[s.key] || (s.key === 'accessory1' ? c.equipment.accessory : null) || {};
+          eq[s.key] = {
+            name: String(srcSlot.name || '').trim(),
+            ...normalizeStatBlock(srcSlot),
+            notes: String(srcSlot.notes || '').trim()
+          };
+        });
+      }
+      const rawSkills = Array.isArray(c.customSkills) ? c.customSkills : (Array.isArray(c.skills) ? c.skills.filter(sk => !sk.isStandard) : []);
+      return {
+        id: c.id || ('trav_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6)),
+        name: String(c.name || 'Traveler').trim(),
+        job: resolveCanonicalJobName(c.job || 'Warrior'),
+        jobLevel: Math.max(1, parseInt(c.jobLevel, 10) || 1),
+        secondaryJob: resolveCanonicalJobName(c.secondaryJob || 'None'),
+        secondaryJobLevel: Math.max(1, parseInt(c.secondaryJobLevel, 10) || 1),
+        row: c.row === 'back' ? 'back' : 'front',
+        color: c.color || '#f59e0b',
+        iconId: c.iconId || 'helm',
+        leaves: Math.max(0, Number(c.leaves ?? 0) || 0),
+        exp: Math.max(0, Number(c.exp ?? 0) || 0),
+        stats: {
+          str: Number(c.stats?.str ?? 10) || 0,
+          dex: Number(c.stats?.dex ?? 10) || 0,
+          int: Number(c.stats?.int ?? 10) || 0,
+          cha: Number(c.stats?.cha ?? 10) || 0,
+          per: Number(c.stats?.per ?? 10) || 0,
+          lck: Number(c.stats?.lck ?? 10) || 0
+        },
+        equipment: eq,
+        inventory: Array.isArray(c.inventory) ? c.inventory.map((it, idx) => ({
+          id: it.id || ('inv_' + idx + '_' + Math.random().toString(36).slice(2, 5)),
+          name: String(it.name || 'Item').trim(),
+          qty: Math.max(1, parseInt(it.qty, 10) || 1),
+          notes: String(it.notes || it.details || '').trim()
+        })) : [],
+        customSkills: rawSkills.map((sk, idx) => ({
+          id: sk.id || ('csk_' + idx + '_' + Math.random().toString(36).slice(2, 5)),
+          name: String(sk.name || 'Skill').trim(),
+          spCost: Math.max(0, parseInt(sk.spCost ?? sk.sp, 10) || 0),
+          damageTypes: Array.isArray(sk.damageTypes) ? [...sk.damageTypes] : (Array.isArray(sk.tags) ? [...sk.tags] : []),
+          details: String(sk.details ?? sk.desc ?? '').trim()
+        })),
+        unlockedSupportSkills: Array.isArray(c.unlockedSupportSkills) ? [...c.unlockedSupportSkills] : [],
+        equippedSupportSkillIds: Array.isArray(c.equippedSupportSkillIds) ? [...c.equippedSupportSkillIds] : []
+      };
+    }
+
+    function calculateCharacterCombatStats(c) {
+      const s = c.stats || { str: 10, dex: 10, int: 10, cha: 10, per: 10, lck: 10 };
+      const eq = { patk: 0, eatk: 0, pdef: 0, edef: 0, acc: 0, eva: 0, spd: 0, crit: 0 };
+      EQUIP_SLOTS.forEach(sl => {
+        const it = c.equipment?.[sl.key] || {};
+        if (!sl.isWeapon) {
+          eq.patk += Number(it.patk) || 0;
+          eq.eatk += Number(it.eatk) || 0;
+        }
+        eq.pdef += Number(it.pdef) || 0;
+        eq.edef += Number(it.edef) || 0;
+        eq.acc  += Number(it.acc)  || 0;
+        eq.eva  += Number(it.eva)  || 0;
+        eq.spd  += Number(it.spd)  || 0;
+        eq.crit += Number(it.crit) || 0;
+      });
+      const pj = jobLibrary[c.job] || CORE_JOBS.Warrior;
+      const sj = (c.secondaryJob && c.secondaryJob !== 'None') ? jobLibrary[c.secondaryJob] : null;
+      const pLv = Math.max(1, parseInt(c.jobLevel, 10) || 1);
+      const sLv = Math.max(1, parseInt(c.secondaryJobLevel, 10) || 1);
+      const jMod = (prop) => Math.floor((((Number(pj?.[prop]) || 0) * pLv) + (sj ? (Number(sj[prop]) || 0) * sLv : 0)) + 1e-9);
+      return {
+        maxHp: Math.max(1, 20 + (s.cha || 0) + (s.str || 0) + jMod('hpPerLv')),
+        maxSp: Math.max(0, 10 + (s.int || 0) + (s.cha || 0) + jMod('spPerLv')),
+        patk: Math.floor(((s.str || 0) + (s.dex || 0)) / 2) + eq.patk + jMod('pAtkPerLv'),
+        pdef: Math.floor(((s.str || 0) + (s.lck || 0)) / 2) + eq.pdef + jMod('pDefPerLv'),
+        eatk: Math.floor(((s.int || 0) + (s.per || 0)) / 2) + eq.eatk + jMod('eAtkPerLv'),
+        edef: Math.floor(((s.int || 0) + (s.lck || 0)) / 2) + eq.edef + jMod('eDefPerLv'),
+        acc:  (s.per || 0) + eq.acc + jMod('accPerLv'),
+        eva:  ((s.dex || 0) + 5) + eq.eva + jMod('evaPerLv'),
+        crit: ((s.lck || 0) - 5) + eq.crit + jMod('crtPerLv'),
+        spd:  ((s.dex || 0) + (s.per || 0)) + eq.spd + jMod('spdPerLv')
+      };
+    }
+
+    function normalizeChanceTables(rawCt) {
+      const def = createDefaultChanceTables();
+      if (!rawCt || typeof rawCt !== 'object') return def;
+      const out = { ...def };
+
+      const bgArr = Array.isArray(rawCt.bewilderingGrace) ? rawCt.bewilderingGrace : (Array.isArray(rawCt.bewildering) ? rawCt.bewildering : null);
+      if (bgArr) {
+        out.bewilderingGrace = bgArr.map((b, i) => {
+          const rRaw = String(b.tier || b.rarity || 'Common').trim();
+          const tier = rRaw.charAt(0).toUpperCase() + rRaw.slice(1).toLowerCase();
+          const tRaw = String(b.type || b.tone || 'positive').toLowerCase();
+          const type = tRaw === 'bad' ? 'negative' : (tRaw === 'wild' ? 'neutral' : tRaw);
+          const txt = b.title && b.effect ? `${b.title} — ${b.effect}` : (b.text || b.effect || b.title || '—');
+          return { id: b.id || ('bg_' + i), tier: ['Common', 'Uncommon', 'Rare', 'Legendary'].includes(tier) ? tier : 'Common', type, text: txt };
+        });
+      }
+
+      const basesArr = Array.isArray(rawCt.concoctBases) ? rawCt.concoctBases : (Array.isArray(rawCt.bases) ? rawCt.bases : null);
+      if (basesArr) {
+        out.concoctBases = basesArr.map((b, i) => ({
+          id: b.id || ('cb_' + i),
+          name: String(b.name || b.label || 'Base').trim(),
+          polarity: String(b.polarity || b.kind || 'positive').toLowerCase() === 'negative' ? 'negative' : 'positive',
+          scope: String(b.scope || b.target || 'Single Ally').trim(),
+          stock: Math.max(0, Number(b.stock ?? b.qty ?? 1) || 0),
+          desc: String(b.desc || '').trim()
+        }));
+      }
+
+      const regsArr = Array.isArray(rawCt.concoctReagents) ? rawCt.concoctReagents : (Array.isArray(rawCt.reagents) ? rawCt.reagents : null);
+      if (regsArr) {
+        out.concoctReagents = regsArr.map((r, i) => ({
+          id: r.id || ('cr_' + i),
+          name: String(r.name || r.label || 'Reagent').trim(),
+          stock: Math.max(0, Number(r.stock ?? r.qty ?? 1) || 0),
+          posEffect: String(r.posEffect || r.pos || r.positive || '—').trim(),
+          negEffect: String(r.negEffect || r.neg || r.negative || '—').trim()
+        }));
+      }
+
+      const recArr = Array.isArray(rawCt.savedRecipes) ? rawCt.savedRecipes : (Array.isArray(rawCt.concoctRecipes) ? rawCt.concoctRecipes : null);
+      if (recArr) {
+        out.savedRecipes = recArr.map((rc, i) => {
+          const baseObj = out.concoctBases.find(b => b.id === rc.base || b.name === rc.baseName);
+          const regNames = Array.isArray(rc.reagents)
+            ? rc.reagents.map(rid => out.concoctReagents.find(x => x.id === rid)?.name || rid)
+            : [];
+          return {
+            id: rc.id || ('rec_' + i),
+            name: String(rc.name || 'Saved Mix').trim(),
+            baseName: baseObj ? baseObj.name : String(rc.baseName || rc.base || 'Base'),
+            reagents: regNames,
+            effect: String(rc.effect || '').trim()
+          };
+        });
+      }
+
+      const caitArr = Array.isArray(rawCt.caits) ? rawCt.caits : (Array.isArray(rawCt.caitEncounters) ? rawCt.caitEncounters : null);
+      if (caitArr && caitArr.length > 0) {
+        out.caits = caitArr.map((c, i) => ({
+          id: c.id || ('cait_' + i),
+          name: String(c.name || 'Cait').trim(),
+          weight: Math.max(1, Number(c.weight ?? 15) || 15),
+          hp: Math.max(1, Number(c.hp ?? 10) || 10),
+          shields: Math.max(0, Number(c.shields ?? 2) || 0),
+          weaknesses: Array.isArray(c.weaknesses) ? c.weaknesses.join(', ') : String(c.weaknesses || 'Sword'),
+          exp: Math.max(0, Number(c.exp ?? 0) || 0),
+          leaves: Math.max(0, Number(c.leaves ?? 0) || 0),
+          note: String(c.note || '').trim()
+        }));
+      }
+
+      if (Array.isArray(rawCt.lootTable) && rawCt.lootTable.length > 0) {
+        out.lootTable = rawCt.lootTable.map((l, i) => {
+          const tRaw = String(l.tier || 'Low').trim();
+          const tier = tRaw.charAt(0).toUpperCase() + tRaw.slice(1).toLowerCase();
+          return {
+            id: l.id || ('lt_' + i),
+            tier: ['Low', 'Mid', 'High'].includes(tier) ? tier : 'Low',
+            name: String(l.name || 'Treasure').trim(),
+            category: String(l.category || 'Consumable').trim(),
+            leaves: Math.max(0, Number(l.leaves ?? 0) || 0),
+            desc: String(l.desc || l.notes || '').trim()
+          };
+        });
+      }
+
+      if (Array.isArray(rawCt.roadEvents) && rawCt.roadEvents.length > 0) {
+        out.roadEvents = rawCt.roadEvents.map((ev, i) => ({
+          id: ev.id || ('re_' + i),
+          title: String(ev.title || ev.name || 'Road Event').trim(),
+          desc: String(ev.desc || ev.text || '').trim()
+        }));
+      }
+
+      if (Array.isArray(rawCt.customTables) && rawCt.customTables.length > 0) {
+        out.customTables = rawCt.customTables.map((ct, i) => ({
+          id: ct.id || ('ct_' + i),
+          name: String(ct.name || 'Custom Table').trim(),
+          entries: Array.isArray(ct.entries) ? ct.entries.map((e, j) => typeof e === 'string'
+            ? { id: `cte_${i}_${j}`, text: e }
+            : { id: e.id || `cte_${i}_${j}`, text: String(e.text || '').trim() }) : []
+        }));
+      }
+
+      if (Array.isArray(rawCt.history)) out.history = [...rawCt.history];
+      return out;
+    }
+
+    function normalizeCampaignPayload(raw) {
+      const def = createDefaultCampaignState();
+      if (!raw || typeof raw !== 'object') return def;
+      const src = (raw.campaign && typeof raw.campaign === 'object') ? raw.campaign : raw;
+
+      if (src.jobLibrary && typeof src.jobLibrary === 'object') {
+        mergeExternalJobLibrary(src.jobLibrary);
+      }
+
+      const out = createDefaultCampaignState();
+      out.title = String(src.title || src.campaignTitle || def.title).trim();
+      out.partyFund = Math.max(0, Number(src.partyFund ?? def.partyFund) || 0);
+
+      const rawParty = Array.isArray(src.party) ? src.party : (Array.isArray(src.partyTravelers) ? src.partyTravelers : null);
+      if (rawParty) out.party = rawParty.map(p => normalizeTravelerRecord(p));
+
+      const rawGear = Array.isArray(src.pooledGear) ? src.pooledGear : (Array.isArray(src.pooledWeapons) ? src.pooledWeapons : null);
+      if (rawGear) out.pooledGear = rawGear.map(g => normalizeGearEntry(g, 'Weapon'));
+
+      if (Array.isArray(src.pooledItems)) {
+        out.pooledItems = src.pooledItems.map((it, i) => ({
+          id: it.id || ('pi_' + i),
+          name: String(it.name || 'Item').trim(),
+          category: String(it.category || 'Consumable').trim(),
+          qty: Math.max(1, parseInt(it.qty, 10) || 1),
+          notes: String(it.notes || '').trim()
+        }));
+      }
+
+      if (Array.isArray(src.shops)) {
+        const grouped = { blacksmith: [], provisioner: [], tavern: [] };
+        src.shops.forEach(item => {
+          const cat = String(item.category || 'blacksmith').toLowerCase();
+          const bucket = grouped[cat] ? cat : 'blacksmith';
+          const defaultSlot = bucket === 'blacksmith' ? 'Weapon' : 'Consumable';
+          grouped[bucket].push(normalizeGearEntry(item, defaultSlot));
+        });
+        out.shops = grouped;
+      } else if (src.shops && typeof src.shops === 'object') {
+        out.shops = {
+          blacksmith: Array.isArray(src.shops.blacksmith) ? src.shops.blacksmith.map(x => normalizeGearEntry(x, 'Weapon')) : def.shops.blacksmith,
+          provisioner: Array.isArray(src.shops.provisioner) ? src.shops.provisioner.map(x => normalizeGearEntry(x, 'Consumable')) : def.shops.provisioner,
+          tavern: Array.isArray(src.shops.tavern) ? src.shops.tavern.map(x => normalizeGearEntry(x, 'Consumable')) : def.shops.tavern
+        };
+      }
+
+      if (src.chanceTables) {
+        out.chanceTables = normalizeChanceTables(src.chanceTables);
+        if (Array.isArray(src.chanceRollHistory) && out.chanceTables.history.length === 0) {
+          out.chanceTables.history = src.chanceRollHistory.map(h => ({
+            source: h.category || '🎲 Roll',
+            result: `${h.title || ''}${h.detail ? ' — ' + h.detail : ''}`,
+            time: h.time || ''
+          }));
+        }
+      }
+
+      // Preserve Story & World fields in background so combined backups stay lossless
+      ['storyArcs', 'arcs', 'activeStoryArcId', 'activeArcId', 'influenceGrades', 'journalNotes', 'maps', 'activeMapId', 'selectedPinId', 'showPartyMarker', 'npcs'].forEach(k => {
+        if (src[k] !== undefined) out[k] = src[k];
+      });
+      return out;
+    }
+
+    function loadCampaignState() {
+      try {
+        const raw = localStorage.getItem(CAMPAIGN_STORAGE_KEY) || localStorage.getItem(LEGACY_CAMPAIGN_STORAGE_KEY);
+        return raw ? normalizeCampaignPayload(JSON.parse(raw)) : createDefaultCampaignState();
+      } catch (e) {
+        return createDefaultCampaignState();
+      }
+    }
+
+    let campaignState = loadCampaignState();
+    concoctSelectedBaseId = campaignState.chanceTables?.concoctBases?.[0]?.id || null;
+
+    // =========================================================================
+    // TAB 1: PARTY & GEAR (PROTAGONISTS, EXP SPENDING, POOLED GEAR & ITEMS)
+    // =========================================================================
+    function renderPartyTab() {
+      const party = campaignState.party || [];
+      const gearList = campaignState.pooledGear || [];
+      const itemList = campaignState.pooledItems || [];
+
+      const partyCardsHTML = party.length === 0
+        ? '<div class="octo-panel rounded-xl p-6 text-center text-slate-400">No Protagonists in the party yet. Click <strong>+ New Protagonist</strong> or <strong>📥 Import Traveler JSON</strong>.</div>'
+        : party.map(c => {
+            const calc = calculateCharacterCombatStats(c);
+            const subTxt = (c.secondaryJob && c.secondaryJob !== 'None') ? ` / ${c.secondaryJob} Lv.${c.secondaryJobLevel}` : '';
+            const canStat = (c.exp || 0) >= 60;
+            const canLv = (c.exp || 0) >= 100;
+            const hasSub = Boolean(c.secondaryJob && c.secondaryJob !== 'None');
+            return `
+              <div class="octo-panel rounded-xl p-4 space-y-3">
+                <div class="flex flex-wrap items-start justify-between gap-2 border-b border-slate-700/70 pb-2.5">
+                  <div>
+                    <div class="flex items-center gap-2">
+                      <span class="w-3 h-3 rounded-full" style="background:${c.color || '#f59e0b'}"></span>
+                      <strong class="font-octo text-base text-white">${escapeHtml(c.name)}</strong>
+                    </div>
+                    <div class="text-[11.5px] font-bold text-amber-300 mt-0.5">${escapeHtml(c.job)} Lv.${c.jobLevel}${escapeHtml(subTxt)}</div>
+                  </div>
+                  <div class="flex items-center gap-1.5">
+                    <button type="button" onclick="openCharacterSheetModal('${escapeJsArg(c.id)}')"
+                      class="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-extrabold">📜 Sheet</button>
+                    <button type="button" onclick="exportSingleTravelerJSON('${escapeJsArg(c.id)}')"
+                      class="px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-bold">⬇ JSON</button>
+                    <button type="button" onclick="removePartyTraveler('${escapeJsArg(c.id)}')"
+                      class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-rose-700 text-slate-300">✕</button>
+                  </div>
+                </div>
+
+                <!-- Vitals & Combat Stats -->
+                <div class="grid grid-cols-5 gap-1.5 text-center font-mono text-[10.5px]">
+                  <div class="bg-emerald-950/60 border border-emerald-500/35 rounded-lg p-1.5"><span class="text-emerald-300 block text-[9px]">MAX HP</span><strong>${calc.maxHp}</strong></div>
+                  <div class="bg-sky-950/60 border border-sky-500/35 rounded-lg p-1.5"><span class="text-sky-300 block text-[9px]">MAX SP</span><strong>${calc.maxSp}</strong></div>
+                  <div class="bg-slate-900 border border-slate-800 rounded-lg p-1.5"><span class="text-slate-400 block text-[9px]">P.ATK/DEF</span><strong class="text-amber-200">${calc.patk}/${calc.pdef}</strong></div>
+                  <div class="bg-slate-900 border border-slate-800 rounded-lg p-1.5"><span class="text-slate-400 block text-[9px]">E.ATK/DEF</span><strong class="text-purple-200">${calc.eatk}/${calc.edef}</strong></div>
+                  <div class="bg-slate-900 border border-slate-800 rounded-lg p-1.5"><span class="text-slate-400 block text-[9px]">SPD/CRT</span><strong>${calc.spd}/${calc.crit}</strong></div>
+                </div>
+
+                <!-- Text-Only Leaves & EXP Inputs -->
+                <div class="grid grid-cols-2 gap-2 font-mono">
+                  <div class="octo-card rounded-lg p-2 flex items-center justify-between gap-2">
+                    <span class="text-amber-300 font-bold">🍃 Leaves</span>
+                    <input type="text" value="${c.leaves ?? 0}"
+                      onchange="applyMathToTravelerField('${escapeJsArg(c.id)}','leaves',this.value)"
+                      onkeydown="if(event.key==='Enter'){ this.blur(); }"
+                      title="Type a total (e.g. 1200) or +/- math (e.g. +300)"
+                      class="octo-input w-24 text-right font-bold text-amber-200" />
+                  </div>
+                  <div class="octo-card rounded-lg p-2 flex items-center justify-between gap-2">
+                    <span class="text-indigo-300 font-bold">✨ EXP</span>
+                    <input type="text" value="${c.exp ?? 0}"
+                      onchange="applyMathToTravelerField('${escapeJsArg(c.id)}','exp',this.value)"
+                      onkeydown="if(event.key==='Enter'){ this.blur(); }"
+                      title="Type a total (e.g. 250) or +/- math (e.g. +100)"
+                      class="octo-input w-24 text-right font-bold text-indigo-200" />
+                  </div>
+                </div>
+
+                <!-- EXP Spending Mechanic (60 EXP Base Stat / 100 EXP Level Up) -->
+                <div class="octo-card rounded-lg p-2.5 space-y-2 border border-indigo-500/30">
+                  <div class="flex flex-wrap items-center justify-between gap-1.5">
+                    <span class="font-bold text-indigo-200">⚡ Spend EXP</span>
+                    <div class="flex flex-wrap items-center gap-1">
+                      <button type="button" ${canLv ? '' : 'disabled'} onclick="spendExpLevelUp('${escapeJsArg(c.id)}','primary')"
+                        class="px-2 py-0.5 rounded font-bold text-[10.5px] ${canLv ? 'bg-amber-500 hover:bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-500 cursor-not-allowed'}">
+                        100 EXP → +1 ${escapeHtml(c.job)} Lv
+                      </button>
+                      ${hasSub ? `<button type="button" ${canLv ? '' : 'disabled'} onclick="spendExpLevelUp('${escapeJsArg(c.id)}','secondary')"
+                        class="px-2 py-0.5 rounded font-bold text-[10.5px] ${canLv ? 'bg-sky-500 hover:bg-sky-400 text-slate-950' : 'bg-slate-800 text-slate-500 cursor-not-allowed'}">
+                        100 EXP → +1 ${escapeHtml(c.secondaryJob)} Lv
+                      </button>` : ''}
+                    </div>
+                  </div>
+                  <div class="grid grid-cols-6 gap-1 text-center font-mono">
+                    ${['str', 'dex', 'int', 'cha', 'per', 'lck'].map(st => `
+                      <button type="button" ${canStat ? '' : 'disabled'} onclick="spendExpStatUpgrade('${escapeJsArg(c.id)}','${st}')"
+                        title="${canStat ? 'Spend 60 EXP for +1 ' + st.toUpperCase() : 'Requires 60 EXP'}"
+                        class="rounded py-1 border transition ${canStat ? 'bg-indigo-950/70 hover:bg-indigo-700 border-indigo-400/50 text-white' : 'bg-slate-900 border-slate-800 text-slate-500 cursor-not-allowed'}">
+                        <div class="text-[9px] uppercase text-amber-300">${st}</div>
+                        <div class="font-extrabold">${c.stats?.[st] ?? 10}</div>
+                        <div class="text-[8px] text-indigo-300">+1 (60)</div>
+                      </button>
+                    `).join('')}
+                  </div>
+                </div>
+              </div>
+            `;
+          }).join('');
+
+      return `
+        <div class="space-y-5 text-xs">
+          <!-- Party Fund & Bulk Rewards Bar -->
+          <div class="octo-panel rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex flex-wrap items-center gap-2 font-mono">
+              <span class="font-octo text-sm font-bold text-amber-200">🏦 Party Fund:</span>
+              <input type="text" value="${campaignState.partyFund ?? 0}"
+                onchange="applyMathToPartyFund(this.value)"
+                onkeydown="if(event.key==='Enter'){ this.blur(); }"
+                class="octo-input w-28 text-right font-extrabold text-amber-300" />
+              <span class="text-slate-400">Leaves</span>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+              <div class="flex items-center gap-1 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1">
+                <span class="text-indigo-300 font-bold">✨ Award All:</span>
+                <input id="bulk-exp-input" type="number" value="100" class="octo-input w-16 py-0.5 text-center font-mono" />
+                <button type="button" onclick="awardBulkExpToParty()" class="px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-bold">+EXP</button>
+              </div>
+              <div class="flex items-center gap-1 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1">
+                <span class="text-amber-300 font-bold">🍃 Award Each:</span>
+                <input id="bulk-leaves-input" type="number" value="250" class="octo-input w-16 py-0.5 text-center font-mono" />
+                <button type="button" onclick="awardBulkLeavesToParty()" class="px-2 py-0.5 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold">+Leaves</button>
+              </div>
+              <label class="cursor-pointer px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-600 text-white font-bold">
+                📥 Import Traveler JSON
+                <input type="file" accept=".json,application/json" multiple class="hidden" onchange="importTravelerJSONToParty(event)" />
+              </label>
+              <button type="button" onclick="createNewBlankPartyTraveler()" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold">+ New Protagonist</button>
+            </div>
+          </div>
+
+          <!-- Protagonists Grid -->
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">${partyCardsHTML}</div>
+
+          <!-- Shared Party Pools: Pooled Gear (10-Slot Equip) & Pooled Items -->
+          <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
+            <!-- Pooled Gear -->
+            <div class="octo-panel rounded-xl p-4 space-y-3">
+              <div class="flex items-center justify-between border-b border-slate-700 pb-2">
+                <h3 class="font-octo text-sm font-bold text-amber-200">⚔️ Party Pooled Gear (${gearList.length})</h3>
+              </div>
+              <div class="flex gap-1.5">
+                <input id="new-pg-name" type="text" placeholder="Add Gear / Weapon..." class="octo-input flex-1" />
+                <select id="new-pg-slot" class="octo-input">
+                  ${['Weapon', 'Shield', 'Head', 'Body', 'Accessory', 'Other'].map(s => `<option value="${s}">${s}</option>`).join('')}
+                </select>
+                <button type="button" onclick="addManualPooledGear()" class="px-3 py-1 rounded-lg bg-amber-500 text-slate-950 font-extrabold">+ Add</button>
+              </div>
+              <div class="space-y-2 max-h-80 overflow-y-auto pr-1">
+                ${gearList.length === 0
+                  ? '<div class="text-slate-500 italic py-4 text-center">No unequipped gear in the Party Pool.</div>'
+                  : gearList.map(g => {
+                      const defChar = party[0] || null;
+                      const defSlot = defChar ? detectPreferredSlotForGear(defChar, g) : 'weapon1';
+                      return `
+                        <div class="octo-card rounded-lg p-2.5 flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <strong class="text-white">${escapeHtml(g.name)}</strong>
+                            <span class="ml-1 px-1.5 py-0.2 rounded bg-slate-900 border border-slate-700 text-[10px] text-amber-300">${escapeHtml(g.slotType)}</span>
+                          </div>
+                          <div class="flex flex-wrap items-center gap-1">
+                            ${party.length > 0 ? `
+                              <select id="pg-char-${escapeHtml(g.id)}" onchange="updatePooledGearSlotDropdown('${escapeJsArg(g.id)}')" class="octo-input py-0.5 text-[11px]">
+                                ${party.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join('')}
+                              </select>
+                              <select id="pg-slot-${escapeHtml(g.id)}" class="octo-input py-0.5 text-[11px]">
+                                ${EQUIP_SLOTS.map(sl => {
+                                  const cur = defChar?.equipment?.[sl.key]?.name || '';
+                                  return `<option value="${sl.key}" ${sl.key === defSlot ? 'selected' : ''}>${sl.label} (${cur || 'Empty'})</option>`;
+                                }).join('')}
+                              </select>
+                              <button type="button" onclick="equipPooledGearToCharacter('${escapeJsArg(g.id)}')" class="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold">Equip</button>
+                            ` : ''}
+                            <button type="button" onclick="campaignState.pooledGear=campaignState.pooledGear.filter(x=>x.id!=='${escapeJsArg(g.id)}'); saveCampaignState(false); renderWorkspace();" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-rose-700 text-slate-300">✕</button>
+                          </div>
+                        </div>
+                      `;
+                    }).join('')}
+              </div>
+            </div>
+
+            <!-- Pooled Items -->
+            <div class="octo-panel rounded-xl p-4 space-y-3">
+              <div class="flex items-center justify-between border-b border-slate-700 pb-2">
+                <h3 class="font-octo text-sm font-bold text-sky-200">🎒 Party Pooled Items (${itemList.length})</h3>
+              </div>
+              <div class="grid grid-cols-12 gap-1.5">
+                <input id="new-pi-name" type="text" placeholder="Item Name..." class="octo-input col-span-5" />
+                <input id="new-pi-qty" type="number" min="1" value="1" class="octo-input col-span-2 text-center font-mono" />
+                <input id="new-pi-notes" type="text" placeholder="Effect..." class="octo-input col-span-3" />
+                <button type="button" onclick="addManualPooledItem()" class="col-span-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold">+ Add</button>
+              </div>
+              <div class="space-y-2 max-h-80 overflow-y-auto pr-1">
+                ${itemList.length === 0
+                  ? '<div class="text-slate-500 italic py-4 text-center">No pooled consumables or items.</div>'
+                  : itemList.map(it => `
+                      <div class="octo-card rounded-lg p-2.5 flex flex-wrap items-center justify-between gap-2">
+                        <div class="min-w-0">
+                          <div><strong class="text-white">${escapeHtml(it.name)}</strong> <span class="font-mono text-amber-300">×${it.qty}</span></div>
+                          ${it.notes ? `<div class="text-[10.5px] text-slate-400 truncate">${escapeHtml(it.notes)}</div>` : ''}
+                        </div>
+                        <div class="flex flex-wrap items-center gap-1 shrink-0">
+                          ${party.length > 0 ? `
+                            <select id="pi-char-${escapeHtml(it.id)}" class="octo-input py-0.5 text-[11px]">
+                              ${party.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join('')}
+                            </select>
+                            <select id="pi-dest-${escapeHtml(it.id)}" class="octo-input py-0.5 text-[11px]">
+                              <option value="inventory">🎒 Bag</option>
+                              ${EQUIP_SLOTS.map(sl => `<option value="${sl.key}">🛡️ ${sl.label}</option>`).join('')}
+                            </select>
+                            <button type="button" onclick="transferPooledItemToCharacter('${escapeJsArg(it.id)}')" class="px-2 py-0.5 rounded bg-sky-600 hover:bg-sky-500 text-white font-bold">Give 1</button>
+                          ` : ''}
+                          <button type="button" onclick="campaignState.pooledItems=campaignState.pooledItems.filter(x=>x.id!=='${escapeJsArg(it.id)}'); saveCampaignState(false); renderWorkspace();" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-rose-700 text-slate-300">✕</button>
+                        </div>
+                      </div>
+                    `).join('')}
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // TAB 2: SHOPS & CART (BLACKSMITH, PROVISIONER, TAVERN + VOUCHERS)
+    // =========================================================================
+    function formatShopItemStatsHTML(stats) {
+      if (!stats || typeof stats !== 'object') return '';
+      const labels = [
+        { k: 'patk', l: 'P.ATK', pos: 'text-amber-300 border-amber-500/40 bg-amber-950/50' },
+        { k: 'eatk', l: 'E.ATK', pos: 'text-purple-300 border-purple-500/40 bg-purple-950/50' },
+        { k: 'pdef', l: 'P.DEF', pos: 'text-sky-300 border-sky-500/40 bg-sky-950/50' },
+        { k: 'edef', l: 'E.DEF', pos: 'text-indigo-300 border-indigo-500/40 bg-indigo-950/50' },
+        { k: 'acc',  l: 'ACC',   pos: 'text-emerald-300 border-emerald-500/40 bg-emerald-950/50' },
+        { k: 'eva',  l: 'EVA',   pos: 'text-teal-300 border-teal-500/40 bg-teal-950/50' },
+        { k: 'spd',  l: 'SPD',   pos: 'text-cyan-300 border-cyan-500/40 bg-cyan-950/50' },
+        { k: 'crit', l: 'CRT',   pos: 'text-orange-300 border-orange-500/40 bg-orange-950/50' }
+      ];
+      const badges = labels
+        .map(item => ({ ...item, val: Number(stats[item.k]) || 0 }))
+        .filter(item => item.val !== 0)
+        .map(item => {
+          const sign = item.val > 0 ? `+${item.val}` : `${item.val}`;
+          const cls = item.val > 0 ? item.pos : 'text-rose-300 border-rose-500/40 bg-rose-950/60';
+          return `<span class="px-1.5 py-0.2 rounded border font-mono text-[10px] font-bold ${cls}">${item.l} ${sign}</span>`;
+        });
+      return badges.length > 0 ? `<div class="flex flex-wrap gap-1 mt-1">${badges.join('')}</div>` : '';
+    }
+
+    function renderShopsTab() {
+      const stock = (campaignState.shops[activeShopSubTab] || []).filter(it => {
+        if (shopCategoryFilter !== 'All' && it.slotType !== shopCategoryFilter) return false;
+        if (shopWeaponTypeFilter !== 'All') {
+          if (it.slotType !== 'Weapon') return false;
+          if (String(it.weaponType || '').toLowerCase() !== shopWeaponTypeFilter.toLowerCase()) return false;
+        }
+        if (shopSearchQuery && !`${it.name} ${it.notes} ${it.slotType} ${it.weaponType || ''}`.toLowerCase().includes(shopSearchQuery.toLowerCase())) return false;
+        return true;
+      });
+
+      const subtotal = shopCart.reduce((sum, ci) => sum + (ci.price * ci.qty), 0);
+      const afterPct = Math.max(0, Math.round(subtotal * (1 - (Math.max(0, Math.min(100, shopDiscountPct)) / 100))));
+      const finalTotal = Math.max(0, afterPct - Math.max(0, shopVoucherFlat));
+
+      const payerBalance = shopPayerId === 'partyFund'
+        ? (campaignState.partyFund || 0)
+        : (campaignState.party.find(p => p.id === shopPayerId)?.leaves || 0);
+      const canAfford = shopCart.length > 0 && payerBalance >= finalTotal;
+
+      return `
+        <div class="grid grid-cols-1 xl:grid-cols-12 gap-5 text-xs items-start">
+          <!-- Left 7 Cols: Shop Shelf -->
+          <div class="xl:col-span-7 octo-panel rounded-xl p-4 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-700 pb-2.5">
+              <div class="flex flex-wrap items-center gap-1.5">
+                ${[
+                  { id: 'blacksmith',  label: '⚔️ Blacksmith' },
+                  { id: 'provisioner', label: '🧪 Provisioner' },
+                  { id: 'tavern',      label: '🍺 Tavern' }
+                ].map(sh => `
+                  <button type="button" onclick="activeShopSubTab='${sh.id}'; renderWorkspace();"
+                    class="px-3 py-1.5 rounded-lg font-extrabold transition ${activeShopSubTab === sh.id ? 'bg-amber-500 text-slate-950 shadow' : 'bg-slate-800 hover:bg-slate-700 text-slate-200'}">
+                    ${sh.label} (${(campaignState.shops[sh.id] || []).length})
+                  </button>
+                `).join('')}
+              </div>
+              <button type="button" onclick="showAddShopStockForm=!showAddShopStockForm; renderWorkspace();"
+                class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold">
+                ${showAddShopStockForm ? '✕ Close Form' : '+ Add Custom Stock'}
+              </button>
+            </div>
+
+            ${showAddShopStockForm ? `
+              <div class="octo-card rounded-xl p-3 space-y-2 border border-emerald-500/40">
+                <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                  <input id="sh-add-name" type="text" placeholder="Item / Gear Name..." class="octo-input sm:col-span-4" />
+                  <select id="sh-add-slot" class="octo-input sm:col-span-3">
+                    ${['Weapon', 'Shield', 'Head', 'Body', 'Accessory', 'Other', 'Consumable'].map(s => `<option value="${s}">${s}</option>`).join('')}
+                  </select>
+                  <select id="sh-add-wtype" class="octo-input sm:col-span-3">
+                    <option value="None">Weapon Type: None</option>
+                    ${['Sword', 'Spear', 'Dagger', 'Axe', 'Bow', 'Staff', 'Fan', 'Tome'].map(w => `<option value="${w}">${w}</option>`).join('')}
+                  </select>
+                  <input id="sh-add-price" type="number" min="0" value="300" placeholder="Price" class="octo-input sm:col-span-2 font-mono text-center" />
+                </div>
+                <div class="grid grid-cols-4 sm:grid-cols-8 gap-1 text-center font-mono">
+                  ${['patk', 'eatk', 'pdef', 'edef', 'acc', 'eva', 'spd', 'crit'].map(k => `
+                    <div><label class="text-[9px] text-slate-400 uppercase">${k}</label><input id="sh-add-${k}" type="number" value="0" class="octo-input w-full text-center py-0.5" /></div>
+                  `).join('')}
+                </div>
+                <div class="flex gap-2">
+                  <input id="sh-add-notes" type="text" placeholder="Effect / Description..." class="octo-input flex-1" />
+                  <button type="button" onclick="addCustomShopStockItem()" class="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold">Save Stock</button>
+                </div>
+              </div>
+            ` : ''}
+
+            <div class="flex flex-wrap gap-2">
+              <input type="text" value="${escapeHtml(shopSearchQuery)}" oninput="shopSearchQuery=this.value; renderWorkspace();" placeholder="Search stock..." class="octo-input flex-1 min-w-[140px]" />
+              <select onchange="shopCategoryFilter=this.value; if(this.value!=='All' && this.value!=='Weapon'){ shopWeaponTypeFilter='All'; } renderWorkspace();" class="octo-input">
+                <option value="All" ${shopCategoryFilter === 'All' ? 'selected' : ''}>All Types</option>
+                ${['Weapon', 'Shield', 'Head', 'Body', 'Accessory', 'Other', 'Consumable'].map(s => `<option value="${s}" ${shopCategoryFilter === s ? 'selected' : ''}>${s}</option>`).join('')}
+              </select>
+              <select onchange="shopWeaponTypeFilter=this.value; if(this.value!=='All'){ shopCategoryFilter='Weapon'; } renderWorkspace();" class="octo-input text-amber-200">
+                <option value="All" ${shopWeaponTypeFilter === 'All' ? 'selected' : ''}>⚔️ All Weapons</option>
+                ${['Sword', 'Spear', 'Dagger', 'Axe', 'Bow', 'Staff', 'Fan', 'Tome'].map(w => `<option value="${w}" ${shopWeaponTypeFilter === w ? 'selected' : ''}>${w}</option>`).join('')}
+              </select>
+              ${(shopSearchQuery || shopCategoryFilter !== 'All' || shopWeaponTypeFilter !== 'All') ? `
+                <button type="button" onclick="shopSearchQuery=''; shopCategoryFilter='All'; shopWeaponTypeFilter='All'; renderWorkspace();"
+                  class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold">↺ Reset</button>
+              ` : ''}
+            </div>
+
+            <div class="space-y-2 max-h-[62vh] overflow-y-auto pr-1">
+              ${stock.map(it => {
+                const wTypeBadge = it.weaponType && it.weaponType !== 'None'
+                  ? `<span class="px-1.5 py-0.2 rounded bg-amber-950/70 border border-amber-500/40 text-[10px] uppercase text-amber-200 font-bold">${escapeHtml(it.weaponType)}</span>`
+                  : '';
+                const statsBadgesHTML = formatShopItemStatsHTML(it.stats);
+                return `
+                  <div class="octo-card rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
+                    <div class="min-w-0 flex-1">
+                      <div class="flex flex-wrap items-center gap-1.5">
+                        <strong class="text-sm text-white">${escapeHtml(it.name)}</strong>
+                        <span class="px-1.5 py-0.2 rounded bg-slate-900 border border-slate-700 text-[10px] text-sky-300">${escapeHtml(it.slotType)}</span>
+                        ${wTypeBadge}
+                        <span class="font-mono font-extrabold text-amber-300">🍃 ${it.price}</span>
+                      </div>
+                      ${statsBadgesHTML}
+                      ${it.notes ? `<div class="text-[11px] text-slate-400 mt-1">${escapeHtml(it.notes)}</div>` : ''}
+                    </div>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                      <input id="sh-qty-${escapeHtml(it.id)}" type="number" min="1" value="1" class="octo-input w-12 text-center font-mono py-1" />
+                      <button type="button" onclick="addShopItemToCart('${activeShopSubTab}','${escapeJsArg(it.id)}')"
+                        class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold">🛒 Add</button>
+                      <button type="button" onclick="campaignState.shops['${activeShopSubTab}']=campaignState.shops['${activeShopSubTab}'].filter(x=>x.id!=='${escapeJsArg(it.id)}'); saveCampaignState(false); renderWorkspace();"
+                        class="px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-700 text-slate-300">✕</button>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+
+          <!-- Right 5 Cols: Shopping Cart, Vouchers & Checkout -->
+          <div class="xl:col-span-5 octo-panel rounded-xl p-4 space-y-3 xl:sticky xl:top-24">
+            <div class="flex items-center justify-between border-b border-slate-700 pb-2">
+              <h3 class="font-octo text-sm font-bold text-amber-200">🛒 Shopping Cart (${shopCart.length})</h3>
+              ${shopCart.length ? `<button type="button" onclick="shopCart=[]; renderWorkspace();" class="text-rose-300 hover:underline font-bold">Clear Cart</button>` : ''}
+            </div>
+
+            <div class="space-y-2 max-h-64 overflow-y-auto pr-1">
+              ${shopCart.length === 0
+                ? '<div class="text-slate-500 italic py-6 text-center">Your cart is empty. Add items from the shop on the left.</div>'
+                : shopCart.map((ci, idx) => `
+                    <div class="octo-card rounded-lg p-2.5 space-y-1.5">
+                      <div class="flex items-center justify-between gap-2">
+                        <div>
+                          <div><strong class="text-white">${escapeHtml(ci.name)}</strong> <span class="font-mono text-amber-300">×${ci.qty} (🍃 ${ci.price * ci.qty})</span></div>
+                          ${formatShopItemStatsHTML(ci.stats)}
+                        </div>
+                        <button type="button" onclick="shopCart.splice(${idx},1); renderWorkspace();" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-rose-700 text-slate-300">✕</button>
+                      </div>
+                      <div class="flex flex-wrap gap-1.5">
+                        <select onchange="updateCartItemDest(${idx},'destType',this.value)" class="octo-input py-0.5 text-[11px]">
+                          <option value="pool" ${ci.destType === 'pool' ? 'selected' : ''}>📦 Party Pool</option>
+                          <option value="inventory" ${ci.destType === 'inventory' ? 'selected' : ''}>🎒 Traveler Bag</option>
+                          <option value="equip" ${ci.destType === 'equip' ? 'selected' : ''}>🛡️ Equip to Slot</option>
+                        </select>
+                        ${ci.destType !== 'pool' && campaignState.party.length > 0 ? `
+                          <select onchange="updateCartItemDest(${idx},'charId',this.value)" class="octo-input py-0.5 text-[11px]">
+                            ${campaignState.party.map(p => `<option value="${escapeHtml(p.id)}" ${ci.charId === p.id ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('')}
+                          </select>
+                        ` : ''}
+                        ${ci.destType === 'equip' ? `
+                          <select onchange="updateCartItemDest(${idx},'slotKey',this.value)" class="octo-input py-0.5 text-[11px]">
+                            ${EQUIP_SLOTS.map(sl => `<option value="${sl.key}" ${ci.slotKey === sl.key ? 'selected' : ''}>${sl.label}</option>`).join('')}
+                          </select>
+                        ` : ''}
+                      </div>
+                    </div>
+                  `).join('')}
+            </div>
+
+            <!-- Discounts & Story Vouchers -->
+            <div class="octo-card rounded-xl p-3 space-y-2 border border-amber-500/30">
+              <div class="font-bold text-amber-200">🎟️ Story Vouchers &amp; Discounts</div>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="block text-[10px] text-slate-400">Flat Voucher (🍃 Off)</label>
+                  <input type="number" min="0" value="${shopVoucherFlat}" onchange="shopVoucherFlat=Math.max(0,parseInt(this.value,10)||0); renderWorkspace();" class="octo-input w-full font-mono text-emerald-300 font-bold" />
+                </div>
+                <div>
+                  <label class="block text-[10px] text-slate-400">Percent Discount (%)</label>
+                  <input type="number" min="0" max="100" value="${shopDiscountPct}" onchange="shopDiscountPct=Math.max(0,Math.min(100,parseInt(this.value,10)||0)); renderWorkspace();" class="octo-input w-full font-mono text-sky-300 font-bold" />
+                </div>
+              </div>
+              <input type="text" value="${escapeHtml(shopVoucherLabel)}" oninput="shopVoucherLabel=this.value;" placeholder="Voucher Note (e.g. Knight's Ardante Blacksmith Voucher)..." class="octo-input w-full text-[11px]" />
+            </div>
+
+            <!-- Payer & Checkout -->
+            <div class="octo-card rounded-xl p-3 space-y-2 font-mono">
+              <div class="flex justify-between text-slate-400"><span>Subtotal:</span><span>🍃 ${subtotal}</span></div>
+              <div class="flex justify-between text-sm font-extrabold text-amber-300 border-t border-slate-700 pt-1.5"><span>Final Total:</span><span>🍃 ${finalTotal}</span></div>
+              <div>
+                <label class="block text-[10px] text-slate-400 font-sans mb-1">Pay From:</label>
+                <select onchange="shopPayerId=this.value; renderWorkspace();" class="octo-input w-full font-sans font-bold">
+                  <option value="partyFund" ${shopPayerId === 'partyFund' ? 'selected' : ''}>🏦 Party Fund (🍃 ${campaignState.partyFund ?? 0})</option>
+                  ${campaignState.party.map(p => `<option value="${escapeHtml(p.id)}" ${shopPayerId === p.id ? 'selected' : ''}>🛡️ ${escapeHtml(p.name)} (🍃 ${p.leaves ?? 0})</option>`).join('')}
+                </select>
+              </div>
+              <button type="button" ${canAfford ? '' : 'disabled'} onclick="checkoutShopCart()"
+                class="w-full py-2.5 rounded-xl font-sans font-extrabold text-sm transition ${canAfford ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow' : 'bg-slate-800 text-slate-500 cursor-not-allowed'}">
+                ${shopCart.length === 0 ? 'Add Items to Checkout' : (canAfford ? `✅ Complete Purchase (🍃 ${finalTotal})` : '❌ Insufficient Leaves')}
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // TAB 3: CHANCE TABLE (CONCOCT STOCK WORKBENCH, BEWILDERING GRACE, ETC.)
+    // =========================================================================
+    function renderChanceTableTab() {
+      const ct = campaignState.chanceTables;
+      if (!concoctSelectedBaseId && ct.concoctBases?.length) {
+        concoctSelectedBaseId = ct.concoctBases[0].id;
+      }
+      const selBase = (ct.concoctBases || []).find(b => b.id === concoctSelectedBaseId) || null;
+      const selRegs = concoctSelectedReagentIds.map(id => (ct.concoctReagents || []).find(r => r.id === id)).filter(Boolean);
+      const isPos = selBase?.polarity !== 'negative';
+      const outOfStock = (selBase && (selBase.stock || 0) <= 0) || selRegs.some(r => (r.stock || 0) <= 0);
+
+      let subHTML = '';
+      if (activeChanceSubTab === 'concoct') {
+        subHTML = `
+          <div class="space-y-4">
+            <!-- Step 1: Bases with Inline Stock Counters -->
+            <div class="octo-panel rounded-xl p-4 space-y-2.5">
+              <div class="flex items-center justify-between border-b border-slate-700 pb-2">
+                <h3 class="font-octo text-sm font-bold text-emerald-300">1. Choose Concoct Base (Inline Party Stock)</h3>
+                <button type="button" onclick="openChanceEntryEditor('base','')" class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold">+ Add Base</button>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                ${(ct.concoctBases || []).map(b => {
+                  const active = b.id === concoctSelectedBaseId;
+                  return `
+                    <div onclick="concoctSelectedBaseId='${escapeJsArg(b.id)}'; renderWorkspace();"
+                      class="cursor-pointer octo-card rounded-xl p-3 border transition ${active ? 'border-amber-400 bg-amber-500/10' : 'border-slate-700 hover:border-slate-500'}">
+                      <div class="flex items-center justify-between gap-2">
+                        <div>
+                          <strong class="text-white">${escapeHtml(b.name)}</strong>
+                          <span class="ml-1 px-1.5 py-0.2 rounded text-[10px] font-bold ${b.polarity === 'negative' ? 'bg-rose-950 text-rose-300' : 'bg-emerald-950 text-emerald-300'}">${escapeHtml(b.scope)}</span>
+                        </div>
+                        <div class="flex items-center gap-1" onclick="event.stopPropagation()">
+                          <button type="button" onclick="openChanceEntryEditor('base','${escapeJsArg(b.id)}')" class="px-1.5 py-0.5 rounded bg-slate-800 text-amber-200">✏️</button>
+                          <button type="button" onclick="deleteChanceEntry('concoctBases','${escapeJsArg(b.id)}')" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-rose-700 text-slate-300">✕</button>
+                        </div>
+                      </div>
+                      <div class="flex items-center justify-between mt-2 pt-2 border-t border-slate-800" onclick="event.stopPropagation()">
+                        <span class="text-[10.5px] text-slate-400">Held Stock:</span>
+                        <div class="flex items-center gap-1 font-mono">
+                          <button type="button" onclick="adjustConcoctStock('concoctBases','${escapeJsArg(b.id)}',-1)" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-rose-700 text-white font-bold">-</button>
+                          <input type="number" min="0" value="${b.stock ?? 0}" onchange="setConcoctStock('concoctBases','${escapeJsArg(b.id)}',this.value)" class="octo-input w-12 py-0.5 text-center font-bold text-amber-200" />
+                          <button type="button" onclick="adjustConcoctStock('concoctBases','${escapeJsArg(b.id)}',1)" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-emerald-700 text-white font-bold">+</button>
+                        </div>
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+
+            <!-- Step 2: Reagents with Positive/Negative Effects & Inline Stock Counters -->
+            <div class="octo-panel rounded-xl p-4 space-y-2.5">
+              <div class="flex items-center justify-between border-b border-slate-700 pb-2">
+                <h3 class="font-octo text-sm font-bold text-sky-300">2. Add Reagents (1–4 • Selected: ${selRegs.length}/4)</h3>
+                <button type="button" onclick="openChanceEntryEditor('reagent','')" class="px-2.5 py-1 rounded bg-sky-600 hover:bg-sky-500 text-white font-bold">+ Add Reagent</button>
+              </div>
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                ${(ct.concoctReagents || []).map(r => {
+                  const count = concoctSelectedReagentIds.filter(id => id === r.id).length;
+                  return `
+                    <div class="octo-card rounded-xl p-3 border ${count > 0 ? 'border-sky-400' : 'border-slate-700'} space-y-1.5">
+                      <div class="flex items-center justify-between gap-2">
+                        <strong class="text-white">${escapeHtml(r.name)} ${count > 0 ? `<span class="text-sky-300 font-mono">×${count}</span>` : ''}</strong>
+                        <div class="flex items-center gap-1">
+                          <button type="button" onclick="toggleConcoctReagent('${escapeJsArg(r.id)}',-1)" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-rose-700 text-white font-bold">-Mix</button>
+                          <button type="button" onclick="toggleConcoctReagent('${escapeJsArg(r.id)}',1)" class="px-2 py-0.5 rounded bg-sky-600 hover:bg-sky-500 text-white font-bold">+Mix</button>
+                          <button type="button" onclick="openChanceEntryEditor('reagent','${escapeJsArg(r.id)}')" class="px-1.5 py-0.5 rounded bg-slate-800 text-amber-200">✏️</button>
+                          <button type="button" onclick="deleteChanceEntry('concoctReagents','${escapeJsArg(r.id)}')" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-rose-700 text-slate-300">✕</button>
+                        </div>
+                      </div>
+                      <div class="text-[11px] ${isPos ? 'text-emerald-300 font-semibold' : 'text-slate-400'}">💚 +: ${escapeHtml(r.posEffect)}</div>
+                      <div class="text-[11px] ${!isPos ? 'text-rose-300 font-semibold' : 'text-slate-400'}">☠️ -: ${escapeHtml(r.negEffect)}</div>
+                      <div class="flex items-center justify-between pt-1.5 border-t border-slate-800">
+                        <span class="text-[10.5px] text-slate-400">Held Stock:</span>
+                        <div class="flex items-center gap-1 font-mono">
+                          <button type="button" onclick="adjustConcoctStock('concoctReagents','${escapeJsArg(r.id)}',-1)" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-rose-700 text-white font-bold">-</button>
+                          <input type="number" min="0" value="${r.stock ?? 0}" onchange="setConcoctStock('concoctReagents','${escapeJsArg(r.id)}',this.value)" class="octo-input w-12 py-0.5 text-center font-bold text-sky-200" />
+                          <button type="button" onclick="adjustConcoctStock('concoctReagents','${escapeJsArg(r.id)}',1)" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-emerald-700 text-white font-bold">+</button>
+                        </div>
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+
+            <!-- Step 3: Resulting Salve & Saved Recipes -->
+            <div class="octo-panel rounded-xl p-4 space-y-3 border border-amber-500/50">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <h3 class="font-octo text-sm font-bold text-amber-300">⚗️ Resulting Concoct Salve</h3>
+                <label class="flex items-center gap-1.5 text-slate-300 cursor-pointer">
+                  <input type="checkbox" ${concoctConsumeOnBrew ? 'checked' : ''} onchange="concoctConsumeOnBrew=this.checked;" class="accent-emerald-500" />
+                  <span>Consume 1× stock on brew</span>
+                </label>
+              </div>
+              <div class="octo-card rounded-lg p-3">
+                ${!selBase || selRegs.length === 0
+                  ? '<span class="text-slate-400 italic">Select a Base and at least 1 Reagent above to preview your concoction.</span>'
+                  : `
+                    <div class="font-bold text-white">${escapeHtml(selBase.name)} + ${selRegs.map(r => escapeHtml(r.name)).join(' + ')}</div>
+                    <div class="mt-1 ${isPos ? 'text-emerald-300' : 'text-rose-300'} font-semibold">${escapeHtml(selBase.scope)}: ${selRegs.map(r => escapeHtml(isPos ? r.posEffect : r.negEffect)).join(' + ')}</div>
+                    ${outOfStock && concoctConsumeOnBrew ? '<div class="text-rose-400 font-bold mt-1">⚠️ One or more selected ingredients has 0 stock!</div>' : ''}
+                  `}
+              </div>
+              <div class="flex flex-wrap gap-2">
+                <button type="button" ${!selBase || selRegs.length === 0 ? 'disabled' : ''} onclick="brewConcoctSalve('use')" class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-extrabold">🧪 Use Immediately</button>
+                <button type="button" ${!selBase || selRegs.length === 0 ? 'disabled' : ''} onclick="brewConcoctSalve('pool')" class="px-3.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white font-extrabold">🎒 Craft to Party Pool</button>
+                <button type="button" ${!selBase || selRegs.length === 0 ? 'disabled' : ''} onclick="saveCurrentConcoctRecipe()" class="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-slate-950 font-extrabold">📌 Save Recipe</button>
+              </div>
+
+              ${(ct.savedRecipes || []).length > 0 ? `
+                <div class="pt-2 border-t border-slate-800 space-y-1.5">
+                  <div class="font-bold text-amber-200">📌 Saved Recipes (${ct.savedRecipes.length})</div>
+                  ${ct.savedRecipes.map((rec, rIdx) => `
+                    <div class="flex items-center justify-between bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5">
+                      <div><strong class="text-white">${escapeHtml(rec.name)}</strong> <span class="text-slate-400">(${escapeHtml(rec.baseName)} + ${rec.reagents.map(escapeHtml).join(', ')})</span> — <span class="text-emerald-300">${escapeHtml(rec.effect)}</span></div>
+                      <button type="button" onclick="campaignState.chanceTables.savedRecipes.splice(${rIdx},1); saveCampaignState(false); renderWorkspace();" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-rose-700 text-slate-300">✕</button>
+                    </div>
+                  `).join('')}
+                </div>
+              ` : ''}
+            </div>
+          </div>
+        `;
+      } else if (activeChanceSubTab === 'bewildering') {
+        subHTML = `
+          <div class="octo-panel rounded-xl p-4 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-700 pb-2">
+              <div class="flex flex-wrap items-center gap-1.5">
+                ${[0, 1, 2, 3].map(bp => `
+                  <button type="button" onclick="rollBewilderingGrace(${bp})" class="px-3 py-1.5 rounded-lg bg-pink-600 hover:bg-pink-500 text-white font-extrabold shadow">💃 Roll +${bp} BP (${bp + 1}×)</button>
+                `).join('')}
+              </div>
+              <button type="button" onclick="openChanceEntryEditor('bg','')" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold">+ Add Outcome</button>
+            </div>
+            <div class="space-y-1.5 max-h-[60vh] overflow-y-auto pr-1">
+              ${(ct.bewilderingGrace || []).map(b => `
+                <div class="octo-card rounded-lg p-2.5 flex items-center justify-between gap-2">
+                  <div>
+                    <span class="px-1.5 py-0.2 rounded bg-slate-900 border border-slate-700 font-mono text-[10px] text-amber-300">${escapeHtml(b.tier)}</span>
+                    <span class="ml-1.5 ${b.type === 'negative' ? 'text-rose-300' : (b.type === 'positive' ? 'text-emerald-300' : 'text-amber-200')}">${escapeHtml(b.text)}</span>
+                  </div>
+                  <div class="flex items-center gap-1 shrink-0">
+                    <button type="button" onclick="openChanceEntryEditor('bg','${escapeJsArg(b.id)}')" class="px-1.5 py-0.5 rounded bg-slate-800 text-amber-200">✏️</button>
+                    <button type="button" onclick="deleteChanceEntry('bewilderingGrace','${escapeJsArg(b.id)}')" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-rose-700 text-slate-300">✕</button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `;
+      } else if (activeChanceSubTab === 'caits') {
+        subHTML = `
+          <div class="octo-panel rounded-xl p-4 space-y-3">
+            <div class="flex items-center justify-between border-b border-slate-700 pb-2">
+              <button type="button" onclick="rollCaitEncounter()" class="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold">🐱 Roll Rare Cait / Octopuff</button>
+              <button type="button" onclick="openChanceEntryEditor('cait','')" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold">+ Add Encounter</button>
+            </div>
+            <div class="space-y-2">
+              ${(ct.caits || []).map(c => `
+                <div class="octo-card rounded-lg p-3 flex items-center justify-between gap-2">
+                  <div>
+                    <strong class="text-amber-200">${escapeHtml(c.name)}</strong> <span class="font-mono text-slate-300">(HP ${c.hp} • 🛡️${c.shields} • ✨${c.exp} EXP • 🍃${c.leaves})</span>
+                    <div class="text-[11px] text-slate-400">Weak: ${escapeHtml(c.weaknesses)} — ${escapeHtml(c.note)}</div>
+                  </div>
+                  <div class="flex items-center gap-1">
+                    <button type="button" onclick="openChanceEntryEditor('cait','${escapeJsArg(c.id)}')" class="px-1.5 py-0.5 rounded bg-slate-800 text-amber-200">✏️</button>
+                    <button type="button" onclick="deleteChanceEntry('caits','${escapeJsArg(c.id)}')" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-rose-700 text-slate-300">✕</button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `;
+      } else if (activeChanceSubTab === 'loot') {
+        subHTML = `
+          <div class="octo-panel rounded-xl p-4 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-700 pb-2">
+              <div class="flex gap-1.5">
+                ${['Low', 'Mid', 'High'].map(t => `<button type="button" onclick="rollChestLoot('${t}')" class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold">🧰 Roll ${t} Chest</button>`).join('')}
+              </div>
+              <button type="button" onclick="openChanceEntryEditor('loot','')" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold">+ Add Loot</button>
+            </div>
+            <div class="space-y-2">
+              ${(ct.lootTable || []).map(l => `
+                <div class="octo-card rounded-lg p-2.5 flex items-center justify-between gap-2">
+                  <div>
+                    <span class="px-1.5 py-0.2 rounded bg-slate-900 border border-slate-700 font-mono text-[10px] text-amber-300">${escapeHtml(l.tier)}</span>
+                    <strong class="text-white ml-1">${escapeHtml(l.name)}</strong> — <span class="text-slate-400">${escapeHtml(l.desc)}</span>
+                  </div>
+                  <div class="flex items-center gap-1">
+                    <button type="button" onclick="openChanceEntryEditor('loot','${escapeJsArg(l.id)}')" class="px-1.5 py-0.5 rounded bg-slate-800 text-amber-200">✏️</button>
+                    <button type="button" onclick="deleteChanceEntry('lootTable','${escapeJsArg(l.id)}')" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-rose-700 text-slate-300">✕</button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `;
+      } else if (activeChanceSubTab === 'road') {
+        subHTML = `
+          <div class="octo-panel rounded-xl p-4 space-y-3">
+            <div class="flex items-center justify-between border-b border-slate-700 pb-2">
+              <button type="button" onclick="rollRoadEvent()" class="px-3.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-extrabold">❄️ Roll Road / Weather Event</button>
+              <button type="button" onclick="openChanceEntryEditor('road','')" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold">+ Add Event</button>
+            </div>
+            <div class="space-y-2">
+              ${(ct.roadEvents || []).map(ev => `
+                <div class="octo-card rounded-lg p-2.5 flex items-center justify-between gap-2">
+                  <div><strong class="text-sky-200">${escapeHtml(ev.title)}</strong> — <span class="text-slate-300">${escapeHtml(ev.desc)}</span></div>
+                  <div class="flex items-center gap-1">
+                    <button type="button" onclick="openChanceEntryEditor('road','${escapeJsArg(ev.id)}')" class="px-1.5 py-0.5 rounded bg-slate-800 text-amber-200">✏️</button>
+                    <button type="button" onclick="deleteChanceEntry('roadEvents','${escapeJsArg(ev.id)}')" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-rose-700 text-slate-300">✕</button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `;
+      } else {
+        subHTML = `
+          <div class="space-y-3">
+            <button type="button" onclick="addNewCustomChanceTable()" class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold">+ New Custom Table</button>
+            ${(ct.customTables || []).map(tbl => `
+              <div class="octo-panel rounded-xl p-4 space-y-2.5">
+                <div class="flex items-center justify-between gap-2 border-b border-slate-700 pb-2">
+                  <input type="text" value="${escapeHtml(tbl.name)}" onchange="tbl_found=campaignState.chanceTables.customTables.find(x=>x.id==='${escapeJsArg(tbl.id)}'); tbl_found.name=this.value; saveCampaignState(false);" class="octo-input font-octo font-bold text-amber-200" />
+                  <div class="flex items-center gap-1.5">
+                    <button type="button" onclick="rollCustomChanceTable('${escapeJsArg(tbl.id)}')" class="px-3 py-1 rounded-lg bg-amber-500 text-slate-950 font-extrabold">🎲 Roll</button>
+                    <button type="button" onclick="deleteChanceEntry('customTables','${escapeJsArg(tbl.id)}')" class="px-2 py-1 rounded bg-slate-800 hover:bg-rose-700 text-slate-300">✕</button>
+                  </div>
+                </div>
+                <div class="space-y-1.5">
+                  ${(tbl.entries || []).map(en => `
+                    <div class="flex items-center gap-1.5">
+                      <input type="text" value="${escapeHtml(en.text)}" onchange="updateCustomTableEntry('${escapeJsArg(tbl.id)}','${escapeJsArg(en.id)}',this.value)" class="octo-input flex-1 py-1" />
+                      <button type="button" onclick="deleteCustomTableEntry('${escapeJsArg(tbl.id)}','${escapeJsArg(en.id)}')" class="px-2 py-1 rounded bg-slate-800 hover:bg-rose-700 text-slate-300">✕</button>
+                    </div>
+                  `).join('')}
+                </div>
+                <div class="flex gap-1.5 pt-1">
+                  <input id="cte-new-${escapeHtml(tbl.id)}" type="text" placeholder="Add new rollable outcome..." class="octo-input flex-1" />
+                  <button type="button" onclick="addCustomTableEntry('${escapeJsArg(tbl.id)}')" class="px-3 py-1 rounded bg-sky-600 text-white font-bold">+ Add</button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        `;
+      }
+
+      return `
+        <div class="grid grid-cols-1 xl:grid-cols-12 gap-5 text-xs items-start">
+          <div class="xl:col-span-8 space-y-3">
+            <div class="octo-panel rounded-xl p-2.5 flex flex-wrap gap-1.5">
+              ${[
+                { id: 'concoct',     label: '🧪 Concoct Workbench' },
+                { id: 'bewildering', label: '💃 Bewildering Grace' },
+                { id: 'caits',       label: '🐱 Caits & Octopuffs' },
+                { id: 'loot',        label: '🧰 Chest & Steal Loot' },
+                { id: 'road',        label: '❄️ Road Events' },
+                { id: 'custom',      label: '🎲 Custom Tables' }
+              ].map(st => `
+                <button type="button" onclick="activeChanceSubTab='${st.id}'; renderWorkspace();"
+                  class="px-3 py-1.5 rounded-lg font-extrabold transition ${activeChanceSubTab === st.id ? 'bg-amber-500 text-slate-950 shadow' : 'bg-slate-800 hover:bg-slate-700 text-slate-200'}">
+                  ${st.label}
+                </button>
+              `).join('')}
+            </div>
+            ${subHTML}
+          </div>
+
+          <!-- Live Roll Feed -->
+          <div class="xl:col-span-4 octo-panel rounded-xl p-4 space-y-2.5 xl:sticky xl:top-24">
+            <div class="flex items-center justify-between border-b border-slate-700 pb-2">
+              <h3 class="font-octo text-sm font-bold text-amber-200">📜 Live Roll &amp; Concoct Feed</h3>
+              ${(ct.history || []).length ? `<button type="button" onclick="campaignState.chanceTables.history=[]; saveCampaignState(false); renderWorkspace();" class="text-slate-400 hover:text-rose-300">Clear</button>` : ''}
+            </div>
+            <div class="space-y-2 max-h-[68vh] overflow-y-auto pr-1">
+              ${(ct.history || []).length === 0
+                ? '<div class="text-slate-500 italic py-6 text-center">No rolls yet. Brew a salve or roll a table!</div>'
+                : ct.history.map(h => `
+                    <div class="octo-card rounded-lg p-2.5 space-y-0.5">
+                      <div class="flex items-center justify-between text-[10px] font-mono text-amber-300">
+                        <span>${escapeHtml(h.source)}</span>
+                        <span class="text-slate-500">${escapeHtml(h.time || '')}</span>
+                      </div>
+                      <div class="text-slate-100 leading-relaxed">${escapeHtml(h.result)}</div>
+                    </div>
+                  `).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // TAB 4: LIVE BATTLE SHEET LINK
+    // =========================================================================
+    function renderBattleLinkTab() {
+      return `
+        <div class="max-w-2xl mx-auto octo-panel rounded-xl p-5 space-y-4 text-xs">
+          <div class="border-b border-slate-700 pb-2.5">
+            <h3 class="font-octo text-base font-bold text-indigo-300">🔗 Live Battle Sheet &amp; Player Companion Link</h3>
+            <p class="text-slate-400">Sync your Party Roster &amp; Job Library straight into <strong>Battle Sheet</strong> and your players’ <strong>Player Companion</strong> apps in real time.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <input id="chr-room-code-inp" type="text" value="${escapeHtml(battleLinkRoomCode)}" class="octo-input w-36 text-center font-mono text-sm font-extrabold uppercase" />
+            <button type="button" onclick="connectBattleLinkMqtt(document.getElementById('chr-room-code-inp').value)" class="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold">🔗 Connect Room</button>
+            <span class="px-2.5 py-1 rounded bg-slate-900 border border-slate-700 font-mono ${battleLinkMqttReady ? 'text-emerald-300' : 'text-amber-300'}">
+              ${battleLinkMqttReady ? '🟢 WSS Relay Connected' : '🟡 Same-Browser Ready'}
+            </span>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800">
+            <button type="button" onclick="pushProtagonistsToBattleSheet(true)" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold shadow">⚡ Push &amp; Add Party to Battle Sheet &amp; Players</button>
+            <label class="flex items-center gap-1.5 text-slate-300 ml-2 cursor-pointer">
+              <input type="checkbox" ${battleLinkAutoSync ? 'checked' : ''} onchange="battleLinkAutoSync=this.checked;" class="accent-indigo-500" />
+              <span>Auto-sync on Party changes</span>
+            </label>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // MUTATORS, MODALS & IMPORT/EXPORT
+    // =========================================================================
+    function applyMathToPartyFund(raw) {
+      const s = String(raw || '').trim().replace(/\s+/g, '');
+      if (!/^[0-9+\-*/().]+$/.test(s)) { renderWorkspace(); return; }
+      try {
+        const val = Math.round(Function('"use strict"; return (' + s + ')')());
+        const isRel = s.startsWith('+') || s.startsWith('-');
+        campaignState.partyFund = Math.max(0, isRel ? (campaignState.partyFund + val) : val);
+        saveCampaignState(false);
+        renderWorkspace();
+      } catch (e) {}
+    }
+
+    function applyMathToTravelerField(charId, field, raw) {
+      const c = campaignState.party.find(x => x.id === charId);
+      const s = String(raw || '').trim().replace(/\s+/g, '');
+      if (!c || !/^[0-9+\-*/().]+$/.test(s)) { renderWorkspace(); return; }
+      try {
+        const val = Math.round(Function('"use strict"; return (' + s + ')')());
+        const isRel = s.startsWith('+') || s.startsWith('-');
+        c[field] = Math.max(0, isRel ? ((c[field] || 0) + val) : val);
+        saveCampaignState(true);
+        renderWorkspace();
+      } catch (e) {}
+    }
+
+    function awardBulkExpToParty() {
+      const amt = parseInt(document.getElementById('bulk-exp-input')?.value, 10) || 0;
+      campaignState.party.forEach(c => { c.exp = Math.max(0, (c.exp || 0) + amt); });
+      saveCampaignState(true);
+      renderWorkspace();
+      showToast(`Awarded +${amt} EXP to all Protagonists!`, 'success');
+    }
+
+    function awardBulkLeavesToParty() {
+      const amt = parseInt(document.getElementById('bulk-leaves-input')?.value, 10) || 0;
+      campaignState.party.forEach(c => { c.leaves = Math.max(0, (c.leaves || 0) + amt); });
+      saveCampaignState(true);
+      renderWorkspace();
+      showToast(`Awarded +${amt} Leaves to each Protagonist!`, 'success');
+    }
+
+    function spendExpStatUpgrade(charId, statKey) {
+      const c = campaignState.party.find(x => x.id === charId);
+      if (!c || (c.exp || 0) < 60) return;
+      c.exp -= 60;
+      c.stats[statKey] = (c.stats[statKey] || 0) + 1;
+      saveCampaignState(true);
+      renderWorkspace();
+      if (activeSheetCharId === charId) openCharacterSheetModal(charId);
+      showToast(`Spent 60 EXP: ${c.name} gained +1 ${statKey.toUpperCase()}!`, 'success');
+    }
+
+    function spendExpLevelUp(charId, which) {
+      const c = campaignState.party.find(x => x.id === charId);
+      if (!c || (c.exp || 0) < 100) return;
+      c.exp -= 100;
+      if (which === 'secondary' && c.secondaryJob && c.secondaryJob !== 'None') {
+        c.secondaryJobLevel = (c.secondaryJobLevel || 1) + 1;
+      } else {
+        c.jobLevel = (c.jobLevel || 1) + 1;
+      }
+      saveCampaignState(true);
+      renderWorkspace();
+      if (activeSheetCharId === charId) openCharacterSheetModal(charId);
+      showToast(`Spent 100 EXP: ${c.name} leveled up!`, 'success');
+    }
+
+    function createNewBlankPartyTraveler() {
+      const n = campaignState.party.length + 1;
+      campaignState.party.push(normalizeTravelerRecord({ name: `Traveler ${n}`, job: 'Warrior', jobLevel: 1, leaves: 500, exp: 0 }));
+      saveCampaignState(true);
+      renderWorkspace();
+    }
+
+    function removePartyTraveler(charId) {
+      campaignState.party = campaignState.party.filter(c => c.id !== charId);
+      saveCampaignState(true);
+      renderWorkspace();
+    }
+
+    function importTravelerJSONToParty(event) {
+      const files = Array.from(event.target.files || []);
+      event.target.value = '';
+      files.forEach(file => {
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          try {
+            const parsed = JSON.parse(ev.target.result);
+            if (parsed.customJobMeta) mergeExternalJobLibrary(parsed.customJobMeta);
+            const trav = normalizeTravelerRecord(parsed);
+            trav.id = 'trav_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 5);
+            campaignState.party.push(trav);
+            saveCampaignState(true);
+            renderWorkspace();
+            showToast(`Imported "${trav.name}" into Party!`, 'success');
+          } catch (err) {
+            showToast('Invalid Traveler JSON file.', 'error');
+          }
+        };
+        reader.readAsText(file);
+      });
+    }
+
+    function exportSingleTravelerJSON(charId) {
+      const c = campaignState.party.find(x => x.id === charId);
+      if (!c) return;
+      const calc = calculateCharacterCombatStats(c);
+      const slug = 'octopath_ally_' + String(c.name || 'traveler').toLowerCase().replace(/[^a-z0-9]+/g, '_');
+      downloadJSON({
+        schema: 'octopath_character_sheet_v1',
+        sheetType: 'ally',
+        exportedAt: new Date().toISOString(),
+        character: { ...c, hp: calc.maxHp, maxHp: calc.maxHp, sp: calc.maxSp, maxSp: calc.maxSp, bp: 1, maxBp: 5 }
+      }, slug);
+      showToast(`Exported ${slug}.json!`, 'success');
+    }
+
+    function addManualPooledGear() {
+      const name = (document.getElementById('new-pg-name')?.value || '').trim();
+      if (!name) return;
+      const slotType = document.getElementById('new-pg-slot')?.value || 'Weapon';
+      campaignState.pooledGear.unshift(normalizeGearEntry({ name, slotType }, slotType));
+      saveCampaignState(false);
+      renderWorkspace();
+    }
+
+    function updatePooledGearSlotDropdown(gearId) {
+      const charId = document.getElementById('pg-char-' + gearId)?.value;
+      const slotSel = document.getElementById('pg-slot-' + gearId);
+      const char = campaignState.party.find(p => p.id === charId);
+      const gear = campaignState.pooledGear.find(g => g.id === gearId);
+      if (!char || !slotSel || !gear) return;
+      const best = detectPreferredSlotForGear(char, gear);
+      slotSel.innerHTML = EQUIP_SLOTS.map(sl => {
+        const curName = char.equipment?.[sl.key]?.name || '';
+        return `<option value="${sl.key}" ${sl.key === best ? 'selected' : ''}>${sl.label} (${curName ? curName : 'Empty'})</option>`;
+      }).join('');
+    }
+
+    function equipPooledGearToCharacter(gearId) {
+      const idx = campaignState.pooledGear.findIndex(g => g.id === gearId);
+      const charId = document.getElementById('pg-char-' + gearId)?.value;
+      const slotKey = document.getElementById('pg-slot-' + gearId)?.value || 'weapon1';
+      const char = campaignState.party.find(p => p.id === charId);
+      if (idx === -1 || !char) return;
+      const [gear] = campaignState.pooledGear.splice(idx, 1);
+      const prev = char.equipment[slotKey];
+      if (prev && String(prev.name || '').trim()) {
+        campaignState.pooledGear.unshift(normalizeGearEntry({ ...prev, slotType: EQUIP_SLOTS.find(s => s.key === slotKey)?.cat || 'Weapon' }));
+      }
+      char.equipment[slotKey] = { name: gear.name, ...normalizeStatBlock(gear.stats), notes: gear.notes || '' };
+      saveCampaignState(true);
+      renderWorkspace();
+      showToast(`Equipped "${gear.name}" onto ${char.name} (${slotKey})!`, 'success');
+    }
+
+    function addManualPooledItem() {
+      const name = (document.getElementById('new-pi-name')?.value || '').trim();
+      if (!name) return;
+      const qty = Math.max(1, parseInt(document.getElementById('new-pi-qty')?.value, 10) || 1);
+      const notes = (document.getElementById('new-pi-notes')?.value || '').trim();
+      campaignState.pooledItems.unshift({ id: 'pi_' + Date.now().toString(36), name, category: 'Consumable', qty, notes });
+      saveCampaignState(false);
+      renderWorkspace();
+    }
+
+    function transferPooledItemToCharacter(itemId) {
+      const idx = campaignState.pooledItems.findIndex(i => i.id === itemId);
+      const charId = document.getElementById('pi-char-' + itemId)?.value;
+      const dest = document.getElementById('pi-dest-' + itemId)?.value || 'inventory';
+      const char = campaignState.party.find(p => p.id === charId);
+      if (idx === -1 || !char) return;
+      const it = campaignState.pooledItems[idx];
+      if (dest === 'inventory') {
+        const ex = char.inventory.find(x => x.name.toLowerCase() === it.name.toLowerCase());
+        if (ex) ex.qty += 1;
+        else char.inventory.push({ id: 'inv_' + Date.now().toString(36), name: it.name, qty: 1, notes: it.notes || '' });
+      } else {
+        const prev = char.equipment[dest];
+        if (prev && String(prev.name || '').trim()) {
+          campaignState.pooledGear.unshift(normalizeGearEntry({ ...prev, slotType: EQUIP_SLOTS.find(s => s.key === dest)?.cat || 'Other' }));
+        }
+        char.equipment[dest] = { name: it.name, patk: 0, eatk: 0, pdef: 0, edef: 0, acc: 0, eva: 0, spd: 0, crit: 0, notes: it.notes || '' };
+      }
+      it.qty -= 1;
+      if (it.qty <= 0) campaignState.pooledItems.splice(idx, 1);
+      saveCampaignState(true);
+      renderWorkspace();
+      showToast(`Transferred 1× "${it.name}" to ${char.name}!`, 'success');
+    }
+
+    // --- Shop Cart Helpers ---
+    function addCustomShopStockItem() {
+      const name = (document.getElementById('sh-add-name')?.value || '').trim();
+      if (!name) return;
+      const slotType = document.getElementById('sh-add-slot')?.value || 'Weapon';
+      const weaponType = slotType === 'Weapon' ? (document.getElementById('sh-add-wtype')?.value || 'None') : 'None';
+      const price = Math.max(0, parseInt(document.getElementById('sh-add-price')?.value, 10) || 0);
+      const notes = (document.getElementById('sh-add-notes')?.value || '').trim();
+      const stats = {};
+      ['patk', 'eatk', 'pdef', 'edef', 'acc', 'eva', 'spd', 'crit'].forEach(k => {
+        stats[k] = parseInt(document.getElementById('sh-add-' + k)?.value, 10) || 0;
+      });
+      campaignState.shops[activeShopSubTab].unshift(normalizeGearEntry({ name, slotType, weaponType, price, notes, stats }, slotType));
+      showAddShopStockForm = false;
+      saveCampaignState(false);
+      renderWorkspace();
+    }
+
+    function addShopItemToCart(shopCat, itemId) {
+      const it = (campaignState.shops[shopCat] || []).find(x => x.id === itemId);
+      if (!it) return;
+      const qty = Math.max(1, parseInt(document.getElementById('sh-qty-' + itemId)?.value, 10) || 1);
+      const defaultChar = campaignState.party[0] || null;
+      shopCart.push({
+        name: it.name,
+        slotType: it.slotType,
+        price: it.price,
+        qty,
+        notes: it.notes || '',
+        stats: { ...(it.stats || {}) },
+        destType: 'pool',
+        charId: defaultChar?.id || '',
+        slotKey: defaultChar ? detectPreferredSlotForGear(defaultChar, it) : 'weapon1'
+      });
+      renderWorkspace();
+      showToast(`Added ${qty}× "${it.name}" to Cart!`, 'info');
+    }
+
+    function updateCartItemDest(idx, field, val) {
+      if (!shopCart[idx]) return;
+      shopCart[idx][field] = val;
+      if (field === 'destType' && val === 'equip' || field === 'charId') {
+        const char = campaignState.party.find(p => p.id === shopCart[idx].charId) || campaignState.party[0];
+        if (char) {
+          shopCart[idx].charId = char.id;
+          shopCart[idx].slotKey = detectPreferredSlotForGear(char, shopCart[idx]);
+        }
+      }
+      renderWorkspace();
+    }
+
+    function checkoutShopCart() {
+      const subtotal = shopCart.reduce((sum, ci) => sum + (ci.price * ci.qty), 0);
+      const afterPct = Math.max(0, Math.round(subtotal * (1 - (Math.max(0, Math.min(100, shopDiscountPct)) / 100))));
+      const finalTotal = Math.max(0, afterPct - Math.max(0, shopVoucherFlat));
+
+      if (shopPayerId === 'partyFund') {
+        if ((campaignState.partyFund || 0) < finalTotal) return;
+        campaignState.partyFund -= finalTotal;
+      } else {
+        const payer = campaignState.party.find(p => p.id === shopPayerId);
+        if (!payer || (payer.leaves || 0) < finalTotal) return;
+        payer.leaves -= finalTotal;
+      }
+
+      shopCart.forEach(ci => {
+        const char = campaignState.party.find(p => p.id === ci.charId);
+        if (ci.destType === 'equip' && char) {
+          const prev = char.equipment[ci.slotKey];
+          if (prev && String(prev.name || '').trim()) {
+            campaignState.pooledGear.unshift(normalizeGearEntry({ ...prev, slotType: EQUIP_SLOTS.find(s => s.key === ci.slotKey)?.cat || 'Weapon' }));
+          }
+          char.equipment[ci.slotKey] = { name: ci.name, ...normalizeStatBlock(ci.stats), notes: ci.notes || '' };
+          if (ci.qty > 1) {
+            for (let i = 1; i < ci.qty; i++) campaignState.pooledGear.unshift(normalizeGearEntry(ci));
+          }
+        } else if (ci.destType === 'inventory' && char) {
+          const ex = char.inventory.find(x => x.name.toLowerCase() === ci.name.toLowerCase());
+          if (ex) ex.qty += ci.qty;
+          else char.inventory.push({ id: 'inv_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 4), name: ci.name, qty: ci.qty, notes: ci.notes || '' });
+        } else {
+          if (ci.slotType === 'Consumable') {
+            const ex = campaignState.pooledItems.find(x => x.name.toLowerCase() === ci.name.toLowerCase());
+            if (ex) ex.qty += ci.qty;
+            else campaignState.pooledItems.unshift({ id: 'pi_' + Date.now().toString(36), name: ci.name, category: 'Consumable', qty: ci.qty, notes: ci.notes || '' });
+          } else {
+            for (let i = 0; i < ci.qty; i++) campaignState.pooledGear.unshift(normalizeGearEntry(ci));
+          }
+        }
+      });
+
+      shopCart = [];
+      shopVoucherFlat = 0;
+      shopDiscountPct = 0;
+      shopVoucherLabel = '';
+      saveCampaignState(true);
+      renderWorkspace();
+      showToast(`Checked out for 🍃 ${finalTotal} Leaves!`, 'success');
+    }
+
+    // --- Chance Table Helpers ---
+    function pushChanceHistory(source, result) {
+      if (!Array.isArray(campaignState.chanceTables.history)) campaignState.chanceTables.history = [];
+      campaignState.chanceTables.history.unshift({ source, result, time: new Date().toTimeString().slice(0, 5) });
+      if (campaignState.chanceTables.history.length > 40) campaignState.chanceTables.history.pop();
+    }
+
+    function adjustConcoctStock(listKey, id, delta) {
+      const it = (campaignState.chanceTables[listKey] || []).find(x => x.id === id);
+      if (!it) return;
+      it.stock = Math.max(0, (it.stock || 0) + delta);
+      saveCampaignState(false);
+      renderWorkspace();
+    }
+
+    function setConcoctStock(listKey, id, val) {
+      const it = (campaignState.chanceTables[listKey] || []).find(x => x.id === id);
+      if (!it) return;
+      it.stock = Math.max(0, parseInt(val, 10) || 0);
+      saveCampaignState(false);
+      renderWorkspace();
+    }
+
+    function toggleConcoctReagent(rId, delta) {
+      if (delta > 0) {
+        if (concoctSelectedReagentIds.length < 4) concoctSelectedReagentIds.push(rId);
+      } else {
+        const idx = concoctSelectedReagentIds.lastIndexOf(rId);
+        if (idx !== -1) concoctSelectedReagentIds.splice(idx, 1);
+      }
+      renderWorkspace();
+    }
+
+    function brewConcoctSalve(mode) {
+      const ct = campaignState.chanceTables;
+      const base = ct.concoctBases.find(b => b.id === concoctSelectedBaseId);
+      const regs = concoctSelectedReagentIds.map(id => ct.concoctReagents.find(r => r.id === id)).filter(Boolean);
+      if (!base || regs.length === 0) return;
+
+      if (concoctConsumeOnBrew) {
+        base.stock = Math.max(0, (base.stock || 0) - 1);
+        regs.forEach(r => { r.stock = Math.max(0, (r.stock || 0) - 1); });
+      }
+      const isPos = base.polarity !== 'negative';
+      const effectStr = `${base.scope}: ${regs.map(r => isPos ? r.posEffect : r.negEffect).join(' + ')}`;
+      const salveName = `${base.name} (${regs.map(r => r.name).join(' + ')})`;
+
+      if (mode === 'pool') {
+        const ex = campaignState.pooledItems.find(x => x.name.toLowerCase() === salveName.toLowerCase());
+        if (ex) ex.qty += 1;
+        else campaignState.pooledItems.unshift({ id: 'pi_' + Date.now().toString(36), name: salveName, category: 'Concoct', qty: 1, notes: effectStr });
+        showToast(`Crafted "${salveName}" into Party Pooled Items!`, 'success');
+      } else {
+        showToast(`Used Concoct: ${salveName}!`, 'success');
+      }
+      pushChanceHistory('🧪 Concoct', `${salveName} → ${effectStr}`);
+      saveCampaignState(false);
+      renderWorkspace();
+    }
+
+    function saveCurrentConcoctRecipe() {
+      const ct = campaignState.chanceTables;
+      const base = ct.concoctBases.find(b => b.id === concoctSelectedBaseId);
+      const regs = concoctSelectedReagentIds.map(id => ct.concoctReagents.find(r => r.id === id)).filter(Boolean);
+      if (!base || regs.length === 0) return;
+      const isPos = base.polarity !== 'negative';
+      ct.savedRecipes.unshift({
+        id: 'rec_' + Date.now().toString(36),
+        name: `${base.name} Mix`,
+        baseName: base.name,
+        reagents: regs.map(r => r.name),
+        effect: `${base.scope}: ${regs.map(r => isPos ? r.posEffect : r.negEffect).join(' + ')}`
+      });
+      saveCampaignState(false);
+      renderWorkspace();
+      showToast('Saved Concoct Recipe!', 'success');
+    }
+
+    function rollBewilderingGrace(bp) {
+      const outcomes = campaignState.chanceTables.bewilderingGrace || [];
+      if (outcomes.length === 0) return;
+      const weightsByBp = [
+        { Common: 65, Uncommon: 25, Rare: 8,  Legendary: 2 },
+        { Common: 45, Uncommon: 35, Rare: 15, Legendary: 5 },
+        { Common: 25, Uncommon: 40, Rare: 25, Legendary: 10 },
+        { Common: 10, Uncommon: 35, Rare: 35, Legendary: 20 }
+      ];
+      const w = weightsByBp[bp] || weightsByBp[0];
+      for (let i = 0; i < bp + 1; i++) {
+        const roll = Math.random() * 100;
+        let tier = 'Common';
+        if (roll < w.Legendary) tier = 'Legendary';
+        else if (roll < w.Legendary + w.Rare) tier = 'Rare';
+        else if (roll < w.Legendary + w.Rare + w.Uncommon) tier = 'Uncommon';
+        const pool = outcomes.filter(o => o.tier === tier);
+        const pick = (pool.length ? pool : outcomes)[Math.floor(Math.random() * (pool.length ? pool.length : outcomes.length))];
+        pushChanceHistory(`💃 Bewildering (+${bp} BP)`, `[${pick.tier}] ${pick.text}`);
+      }
+      saveCampaignState(false);
+      renderWorkspace();
+    }
+
+    function rollCaitEncounter() {
+      const caits = campaignState.chanceTables.caits || [];
+      if (caits.length === 0) return;
+      const totalW = caits.reduce((s, c) => s + (c.weight || 10), 0);
+      let r = Math.random() * totalW;
+      let pick = caits[0];
+      for (const c of caits) {
+        r -= (c.weight || 10);
+        if (r <= 0) { pick = c; break; }
+      }
+      pushChanceHistory('🐱 Cait Spawn', `${pick.name} (HP ${pick.hp}, 🛡️${pick.shields}) — ✨${pick.exp} EXP, 🍃${pick.leaves} Leaves`);
+      saveCampaignState(false);
+      renderWorkspace();
+    }
+
+    function rollChestLoot(tier) {
+      const pool = (campaignState.chanceTables.lootTable || []).filter(l => l.tier === tier);
+      if (pool.length === 0) return;
+      const pick = pool[Math.floor(Math.random() * pool.length)];
+      pushChanceHistory(`🧰 ${tier} Chest`, `${pick.name}${pick.leaves ? ` (🍃 ${pick.leaves})` : ''} — ${pick.desc}`);
+      saveCampaignState(false);
+      renderWorkspace();
+    }
+
+    function rollRoadEvent() {
+      const evs = campaignState.chanceTables.roadEvents || [];
+      if (evs.length === 0) return;
+      const pick = evs[Math.floor(Math.random() * evs.length)];
+      pushChanceHistory('❄️ Road Event', `${pick.title}: ${pick.desc}`);
+      saveCampaignState(false);
+      renderWorkspace();
+    }
+
+    function addNewCustomChanceTable() {
+      campaignState.chanceTables.customTables.push({
+        id: 'ct_' + Date.now().toString(36),
+        name: 'New DM Table',
+        entries: [{ id: 'cte_' + Date.now().toString(36), text: 'First outcome...' }]
+      });
+      saveCampaignState(false);
+      renderWorkspace();
+    }
+
+    function addCustomTableEntry(tableId) {
+      const t = campaignState.chanceTables.customTables.find(x => x.id === tableId);
+      const val = (document.getElementById('cte-new-' + tableId)?.value || '').trim();
+      if (!t || !val) return;
+      t.entries.push({ id: 'cte_' + Date.now().toString(36), text: val });
+      saveCampaignState(false);
+      renderWorkspace();
+    }
+
+    function updateCustomTableEntry(tableId, entryId, val) {
+      const t = campaignState.chanceTables.customTables.find(x => x.id === tableId);
+      const e = t?.entries.find(x => x.id === entryId);
+      if (e) { e.text = val; saveCampaignState(false); }
+    }
+
+    function deleteCustomTableEntry(tableId, entryId) {
+      const t = campaignState.chanceTables.customTables.find(x => x.id === tableId);
+      if (!t) return;
+      t.entries = t.entries.filter(e => e.id !== entryId);
+      saveCampaignState(false);
+      renderWorkspace();
+    }
+
+    function rollCustomChanceTable(tableId) {
+      const t = campaignState.chanceTables.customTables.find(x => x.id === tableId);
+      if (!t || !t.entries.length) return;
+      const pick = t.entries[Math.floor(Math.random() * t.entries.length)];
+      pushChanceHistory(`🎲 ${t.name}`, pick.text);
+      saveCampaignState(false);
+      renderWorkspace();
+    }
+
+    function deleteChanceEntry(listKey, id) {
+      campaignState.chanceTables[listKey] = (campaignState.chanceTables[listKey] || []).filter(x => x.id !== id);
+      saveCampaignState(false);
+      renderWorkspace();
+    }
+
+    function openChanceEntryEditor(kind, id) {
+      const ct = campaignState.chanceTables;
+      if (kind === 'base') {
+        const item = id ? ct.concoctBases.find(x => x.id === id) : { id: '', name: '', polarity: 'positive', scope: 'Single Ally', stock: 2, desc: '' };
+        openModal(`
+          <div class="space-y-3 text-xs">
+            <h3 class="font-octo text-base font-bold text-emerald-300">${id ? 'Edit' : 'Add'} Concoct Base</h3>
+            <input id="ce-b-name" type="text" value="${escapeHtml(item.name)}" placeholder="Base Name" class="octo-input w-full" />
+            <div class="grid grid-cols-3 gap-2">
+              <select id="ce-b-pol" class="octo-input"><option value="positive" ${item.polarity === 'positive' ? 'selected' : ''}>Positive</option><option value="negative" ${item.polarity === 'negative' ? 'selected' : ''}>Negative</option></select>
+              <input id="ce-b-scope" type="text" value="${escapeHtml(item.scope)}" placeholder="Scope" class="octo-input" />
+              <input id="ce-b-stock" type="number" min="0" value="${item.stock ?? 1}" class="octo-input text-center font-mono" />
+            </div>
+            <div class="flex justify-end gap-2">
+              <button type="button" onclick="closeModal()" class="px-3 py-1.5 rounded bg-slate-800">Cancel</button>
+              <button type="button" onclick="saveChanceEntry('base','${escapeJsArg(id || '')}')" class="px-4 py-1.5 rounded bg-emerald-600 text-white font-bold">Save</button>
+            </div>
+          </div>
+        `);
+      } else if (kind === 'reagent') {
+        const item = id ? ct.concoctReagents.find(x => x.id === id) : { id: '', name: '', stock: 2, posEffect: '', negEffect: '' };
+        openModal(`
+          <div class="space-y-3 text-xs">
+            <h3 class="font-octo text-base font-bold text-sky-300">${id ? 'Edit' : 'Add'} Concoct Reagent</h3>
+            <div class="grid grid-cols-4 gap-2">
+              <input id="ce-r-name" type="text" value="${escapeHtml(item.name)}" placeholder="Reagent Name" class="octo-input col-span-3" />
+              <input id="ce-r-stock" type="number" min="0" value="${item.stock ?? 1}" class="octo-input text-center font-mono" />
+            </div>
+            <input id="ce-r-pos" type="text" value="${escapeHtml(item.posEffect)}" placeholder="💚 Positive Effect" class="octo-input w-full" />
+            <input id="ce-r-neg" type="text" value="${escapeHtml(item.negEffect)}" placeholder="☠️ Negative Effect" class="octo-input w-full" />
+            <div class="flex justify-end gap-2">
+              <button type="button" onclick="closeModal()" class="px-3 py-1.5 rounded bg-slate-800">Cancel</button>
+              <button type="button" onclick="saveChanceEntry('reagent','${escapeJsArg(id || '')}')" class="px-4 py-1.5 rounded bg-sky-600 text-white font-bold">Save</button>
+            </div>
+          </div>
+        `);
+      } else if (kind === 'bg') {
+        const item = id ? ct.bewilderingGrace.find(x => x.id === id) : { id: '', tier: 'Common', type: 'positive', text: '' };
+        openModal(`
+          <div class="space-y-3 text-xs">
+            <h3 class="font-octo text-base font-bold text-pink-300">${id ? 'Edit' : 'Add'} Bewildering Grace Outcome</h3>
+            <div class="grid grid-cols-2 gap-2">
+              <select id="ce-bg-tier" class="octo-input">${['Common', 'Uncommon', 'Rare', 'Legendary'].map(t => `<option value="${t}" ${item.tier === t ? 'selected' : ''}>${t}</option>`).join('')}</select>
+              <select id="ce-bg-type" class="octo-input"><option value="positive" ${item.type === 'positive' ? 'selected' : ''}>Positive</option><option value="negative" ${item.type === 'negative' ? 'selected' : ''}>Negative</option><option value="neutral" ${item.type === 'neutral' ? 'selected' : ''}>Wild / Neutral</option></select>
+            </div>
+            <textarea id="ce-bg-text" rows="3" class="octo-input w-full">${escapeHtml(item.text)}</textarea>
+            <div class="flex justify-end gap-2">
+              <button type="button" onclick="closeModal()" class="px-3 py-1.5 rounded bg-slate-800">Cancel</button>
+              <button type="button" onclick="saveChanceEntry('bg','${escapeJsArg(id || '')}')" class="px-4 py-1.5 rounded bg-pink-600 text-white font-bold">Save</button>
+            </div>
+          </div>
+        `);
+      } else if (kind === 'cait') {
+        const item = id ? ct.caits.find(x => x.id === id) : { id: '', name: 'New Cait', weight: 15, hp: 15, shields: 2, weaknesses: 'Sword, Fire', exp: 500, leaves: 1000, note: '' };
+        openModal(`
+          <div class="space-y-3 text-xs">
+            <h3 class="font-octo text-base font-bold text-amber-300">${id ? 'Edit' : 'Add'} Rare Encounter</h3>
+            <input id="ce-c-name" type="text" value="${escapeHtml(item.name)}" class="octo-input w-full" />
+            <div class="grid grid-cols-4 gap-2 font-mono">
+              <input id="ce-c-hp" type="number" value="${item.hp}" placeholder="HP" class="octo-input" />
+              <input id="ce-c-sh" type="number" value="${item.shields}" placeholder="Shields" class="octo-input" />
+              <input id="ce-c-exp" type="number" value="${item.exp}" placeholder="EXP" class="octo-input" />
+              <input id="ce-c-lv" type="number" value="${item.leaves}" placeholder="Leaves" class="octo-input" />
+            </div>
+            <input id="ce-c-wk" type="text" value="${escapeHtml(item.weaknesses)}" placeholder="Weaknesses" class="octo-input w-full" />
+            <input id="ce-c-note" type="text" value="${escapeHtml(item.note)}" placeholder="Notes" class="octo-input w-full" />
+            <div class="flex justify-end gap-2">
+              <button type="button" onclick="closeModal()" class="px-3 py-1.5 rounded bg-slate-800">Cancel</button>
+              <button type="button" onclick="saveChanceEntry('cait','${escapeJsArg(id || '')}')" class="px-4 py-1.5 rounded bg-amber-500 text-slate-950 font-bold">Save</button>
+            </div>
+          </div>
+        `);
+      } else if (kind === 'loot') {
+        const item = id ? ct.lootTable.find(x => x.id === id) : { id: '', tier: 'Low', name: '', leaves: 0, desc: '' };
+        openModal(`
+          <div class="space-y-3 text-xs">
+            <h3 class="font-octo text-base font-bold text-amber-300">${id ? 'Edit' : 'Add'} Loot Entry</h3>
+            <div class="grid grid-cols-3 gap-2">
+              <select id="ce-l-tier" class="octo-input">${['Low', 'Mid', 'High'].map(t => `<option value="${t}" ${item.tier === t ? 'selected' : ''}>${t}</option>`).join('')}</select>
+              <input id="ce-l-name" type="text" value="${escapeHtml(item.name)}" placeholder="Loot Name" class="octo-input col-span-2" />
+            </div>
+            <input id="ce-l-desc" type="text" value="${escapeHtml(item.desc)}" placeholder="Description" class="octo-input w-full" />
+            <div class="flex justify-end gap-2">
+              <button type="button" onclick="closeModal()" class="px-3 py-1.5 rounded bg-slate-800">Cancel</button>
+              <button type="button" onclick="saveChanceEntry('loot','${escapeJsArg(id || '')}')" class="px-4 py-1.5 rounded bg-amber-500 text-slate-950 font-bold">Save</button>
+            </div>
+          </div>
+        `);
+      } else if (kind === 'road') {
+        const item = id ? ct.roadEvents.find(x => x.id === id) : { id: '', title: '', desc: '' };
+        openModal(`
+          <div class="space-y-3 text-xs">
+            <h3 class="font-octo text-base font-bold text-sky-300">${id ? 'Edit' : 'Add'} Road Event</h3>
+            <input id="ce-rd-title" type="text" value="${escapeHtml(item.title)}" placeholder="Event Title" class="octo-input w-full" />
+            <textarea id="ce-rd-desc" rows="3" class="octo-input w-full">${escapeHtml(item.desc)}</textarea>
+            <div class="flex justify-end gap-2">
+              <button type="button" onclick="closeModal()" class="px-3 py-1.5 rounded bg-slate-800">Cancel</button>
+              <button type="button" onclick="saveChanceEntry('road','${escapeJsArg(id || '')}')" class="px-4 py-1.5 rounded bg-sky-600 text-white font-bold">Save</button>
+            </div>
+          </div>
+        `);
+      }
+    }
+
+    function saveChanceEntry(kind, id) {
+      const ct = campaignState.chanceTables;
+      if (kind === 'base') {
+        const obj = {
+          id: id || ('cb_' + Date.now().toString(36)),
+          name: document.getElementById('ce-b-name').value.trim() || 'Base',
+          polarity: document.getElementById('ce-b-pol').value,
+          scope: document.getElementById('ce-b-scope').value.trim() || 'Single Ally',
+          stock: Math.max(0, parseInt(document.getElementById('ce-b-stock').value, 10) || 0),
+          desc: ''
+        };
+        if (id) Object.assign(ct.concoctBases.find(x => x.id === id), obj);
+        else ct.concoctBases.push(obj);
+      } else if (kind === 'reagent') {
+        const obj = {
+          id: id || ('cr_' + Date.now().toString(36)),
+          name: document.getElementById('ce-r-name').value.trim() || 'Reagent',
+          stock: Math.max(0, parseInt(document.getElementById('ce-r-stock').value, 10) || 0),
+          posEffect: document.getElementById('ce-r-pos').value.trim() || '—',
+          negEffect: document.getElementById('ce-r-neg').value.trim() || '—'
+        };
+        if (id) Object.assign(ct.concoctReagents.find(x => x.id === id), obj);
+        else ct.concoctReagents.push(obj);
+      } else if (kind === 'bg') {
+        const obj = {
+          id: id || ('bg_' + Date.now().toString(36)),
+          tier: document.getElementById('ce-bg-tier').value,
+          type: document.getElementById('ce-bg-type').value,
+          text: document.getElementById('ce-bg-text').value.trim() || '—'
+        };
+        if (id) Object.assign(ct.bewilderingGrace.find(x => x.id === id), obj);
+        else ct.bewilderingGrace.push(obj);
+      } else if (kind === 'cait') {
+        const obj = {
+          id: id || ('cait_' + Date.now().toString(36)),
+          name: document.getElementById('ce-c-name').value.trim() || 'Cait',
+          weight: 15,
+          hp: Math.max(1, parseInt(document.getElementById('ce-c-hp').value, 10) || 10),
+          shields: Math.max(0, parseInt(document.getElementById('ce-c-sh').value, 10) || 2),
+          exp: Math.max(0, parseInt(document.getElementById('ce-c-exp').value, 10) || 0),
+          leaves: Math.max(0, parseInt(document.getElementById('ce-c-lv').value, 10) || 0),
+          weaknesses: document.getElementById('ce-c-wk').value.trim(),
+          note: document.getElementById('ce-c-note').value.trim()
+        };
+        if (id) Object.assign(ct.caits.find(x => x.id === id), obj);
+        else ct.caits.push(obj);
+      } else if (kind === 'loot') {
+        const obj = {
+          id: id || ('lt_' + Date.now().toString(36)),
+          tier: document.getElementById('ce-l-tier').value,
+          name: document.getElementById('ce-l-name').value.trim() || 'Loot',
+          category: 'Consumable',
+          leaves: 0,
+          desc: document.getElementById('ce-l-desc').value.trim()
+        };
+        if (id) Object.assign(ct.lootTable.find(x => x.id === id), obj);
+        else ct.lootTable.push(obj);
+      } else if (kind === 'road') {
+        const obj = {
+          id: id || ('re_' + Date.now().toString(36)),
+          title: document.getElementById('ce-rd-title').value.trim() || 'Event',
+          desc: document.getElementById('ce-rd-desc').value.trim()
+        };
+        if (id) Object.assign(ct.roadEvents.find(x => x.id === id), obj);
+        else ct.roadEvents.push(obj);
+      }
+      saveCampaignState(false);
+      closeModal();
+      renderWorkspace();
+    }
+
+    // --- Full Character Sheet Modal (Supports 🌐 Neutral Skills & Support Skills) ---
+    function openCharacterSheetModal(charId) {
+      activeSheetCharId = charId;
+      const c = campaignState.party.find(x => x.id === charId);
+      if (!c) return;
+      const selectableJobs = Object.keys(jobLibrary).filter(k => !jobLibrary[k]?.isUniversal);
+      const learnablePool = [];
+      [c.job, c.secondaryJob, 'Neutral'].forEach(jName => {
+        if (!jName || jName === 'None') return;
+        const jObj = jobLibrary[jName];
+        if (!jObj) return;
+        const prefix = jObj.isUniversal ? '🌐 ' : '';
+        (jObj.skills || []).forEach(sk => {
+          learnablePool.push({ ...sk, _job: jObj.name, _label: '[' + prefix + jObj.name + '] ' + sk.name + ' (' + sk.sp + ' SP)' });
+        });
+      });
+
+      const unlockedSup = [...(c.unlockedSupportSkills || [])];
+      [
+        { jName: c.job, lv: c.jobLevel },
+        { jName: c.secondaryJob, lv: c.secondaryJobLevel },
+        { jName: 'Neutral', lv: Math.max(c.jobLevel || 1, c.secondaryJobLevel || 1) }
+      ].forEach(({ jName, lv }) => {
+        if (!jName || jName === 'None') return;
+        const jObj = jobLibrary[jName];
+        (jObj?.supportSkills || []).forEach(ss => {
+          if ((lv || 1) >= (ss.unlockLv || 1) && !unlockedSup.some(u => u.name === ss.name)) {
+            unlockedSup.push({ id: ss.id, name: ss.name, details: ss.desc, sourceJobLabel: (jObj.isUniversal ? '🌐 ' : '') + jObj.name, unlockLevel: ss.unlockLv || 1 });
+          }
+        });
+      });
+      c.unlockedSupportSkills = unlockedSup;
+
+      openModal(`
+        <div class="space-y-4 text-xs">
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-700 pb-2">
+            <h3 class="font-octo text-base font-extrabold text-amber-200">📜 Character Sheet — ${escapeHtml(c.name)}</h3>
+            <button type="button" onclick="closeModal()" class="px-3 py-1 rounded bg-slate-800 text-white font-bold">✕ Close</button>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
+            <input type="text" value="${escapeHtml(c.name)}" onchange="c_found=campaignState.party.find(x=>x.id==='${escapeJsArg(c.id)}'); c_found.name=this.value; saveCampaignState(true); renderWorkspace();" class="octo-input sm:col-span-4 font-bold" />
+            <select onchange="c_found=campaignState.party.find(x=>x.id==='${escapeJsArg(c.id)}'); c_found.job=this.value; saveCampaignState(true); renderWorkspace(); openCharacterSheetModal('${escapeJsArg(c.id)}');" class="octo-input sm:col-span-3">
+              ${selectableJobs.map(j => `<option value="${escapeHtml(j)}" ${c.job === j ? 'selected' : ''}>${escapeHtml(j)}</option>`).join('')}
+            </select>
+            <input type="number" min="1" value="${c.jobLevel}" onchange="c_found=campaignState.party.find(x=>x.id==='${escapeJsArg(c.id)}'); c_found.jobLevel=Math.max(1,parseInt(this.value,10)||1); saveCampaignState(true); renderWorkspace(); openCharacterSheetModal('${escapeJsArg(c.id)}');" class="octo-input sm:col-span-1 text-center font-mono" />
+            <select onchange="c_found=campaignState.party.find(x=>x.id==='${escapeJsArg(c.id)}'); c_found.secondaryJob=this.value; saveCampaignState(true); renderWorkspace(); openCharacterSheetModal('${escapeJsArg(c.id)}');" class="octo-input sm:col-span-3">
+              <option value="None" ${c.secondaryJob === 'None' ? 'selected' : ''}>None</option>
+              ${selectableJobs.map(j => `<option value="${escapeHtml(j)}" ${c.secondaryJob === j ? 'selected' : ''}>${escapeHtml(j)}</option>`).join('')}
+            </select>
+            <input type="number" min="1" value="${c.secondaryJobLevel}" onchange="c_found=campaignState.party.find(x=>x.id==='${escapeJsArg(c.id)}'); c_found.secondaryJobLevel=Math.max(1,parseInt(this.value,10)||1); saveCampaignState(true); renderWorkspace(); openCharacterSheetModal('${escapeJsArg(c.id)}');" class="octo-input sm:col-span-1 text-center font-mono" />
+          </div>
+
+          <!-- Active Skills (including 🌐 Neutral) -->
+          <div class="octo-card rounded-xl p-3 space-y-2">
+            <div class="font-bold text-amber-300">✨ Learned Active Skills (Jobs + 🌐 Neutral)</div>
+            <div class="flex gap-2">
+              <select id="sh-learn-skill-sel" class="octo-input flex-1">
+                ${learnablePool.map((sk, idx) => `<option value="${idx}">${escapeHtml(sk._label)}</option>`).join('')}
+              </select>
+              <button type="button" onclick="learnPoolSkillOnSheet('${escapeJsArg(c.id)}')" class="px-3 py-1 rounded bg-amber-500 text-slate-950 font-extrabold">+ Learn</button>
+            </div>
+            <div class="space-y-1 max-h-40 overflow-y-auto">
+              ${(c.customSkills || []).map((sk, idx) => `
+                <div class="flex items-center justify-between bg-slate-950 border border-slate-800 rounded px-2.5 py-1">
+                  <div><strong class="text-white">${escapeHtml(sk.name)}</strong> <span class="font-mono text-sky-300">${sk.spCost} SP</span> <span class="text-slate-400">${escapeHtml(sk.details)}</span></div>
+                  <button type="button" onclick="c_found=campaignState.party.find(x=>x.id==='${escapeJsArg(c.id)}'); c_found.customSkills.splice(${idx},1); saveCampaignState(true); openCharacterSheetModal('${escapeJsArg(c.id)}');" class="px-1.5 rounded bg-slate-800 hover:bg-rose-700 text-slate-300">✕</button>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+
+          <!-- Support Skills (including 🌐 Neutral) -->
+          <div class="octo-card rounded-xl p-3 space-y-2">
+            <div class="font-bold text-purple-300">🔰 Support Skills (Equipped: ${(c.equippedSupportSkillIds || []).length}/4 • Includes 🌐 Neutral)</div>
+            <div class="space-y-1 max-h-36 overflow-y-auto">
+              ${unlockedSup.map(ss => {
+                const eq = (c.equippedSupportSkillIds || []).includes(ss.id);
+                return `
+                  <div class="flex items-center justify-between bg-slate-950 border ${eq ? 'border-purple-400' : 'border-slate-800'} rounded px-2.5 py-1">
+                    <div><span class="text-purple-300 font-mono">[${escapeHtml(ss.sourceJobLabel)}]</span> <strong class="text-white">${escapeHtml(ss.name)}</strong> — <span class="text-slate-400">${escapeHtml(ss.details)}</span></div>
+                    <button type="button" onclick="toggleSheetSupportSkill('${escapeJsArg(c.id)}','${escapeJsArg(ss.id)}')" class="px-2 py-0.5 rounded font-bold ${eq ? 'bg-purple-600 text-white' : 'bg-slate-800 text-slate-300'}">${eq ? '★ Equipped' : 'Equip'}</button>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        </div>
+      `);
+    }
+
+    function learnPoolSkillOnSheet(charId) {
+      const c = campaignState.party.find(x => x.id === charId);
+      const idx = parseInt(document.getElementById('sh-learn-skill-sel')?.value, 10);
+      if (!c || isNaN(idx)) return;
+      const pool = [];
+      [c.job, c.secondaryJob, 'Neutral'].forEach(jName => {
+        if (jName && jName !== 'None' && jobLibrary[jName]) {
+          (jobLibrary[jName].skills || []).forEach(sk => pool.push(sk));
+        }
+      });
+      const sk = pool[idx];
+      if (!sk) return;
+      c.customSkills.push({ id: 'csk_' + Date.now().toString(36), name: sk.name, spCost: sk.sp || 0, damageTypes: [...(sk.tags || [])], details: sk.desc || '' });
+      saveCampaignState(true);
+      openCharacterSheetModal(charId);
+    }
+
+    function toggleSheetSupportSkill(charId, supId) {
+      const c = campaignState.party.find(x => x.id === charId);
+      if (!c) return;
+      const idx = c.equippedSupportSkillIds.indexOf(supId);
+      if (idx !== -1) c.equippedSupportSkillIds.splice(idx, 1);
+      else if (c.equippedSupportSkillIds.length < 4) c.equippedSupportSkillIds.push(supId);
+      saveCampaignState(true);
+      openCharacterSheetModal(charId);
+    }
+
+    // --- Persistence & Backup Import/Export ---
+    function saveCampaignState(pushBattleSync = false) {
+      try {
+        localStorage.setItem(CAMPAIGN_STORAGE_KEY, JSON.stringify(campaignState));
+      } catch (e) {}
+      updateHeaderSummaries();
+      if (pushBattleSync && battleLinkAutoSync) {
+        pushProtagonistsToBattleSheet(false);
+      }
+    }
+
+    function importCampaignJSON(event) {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      event.target.value = '';
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        try {
+          const parsed = JSON.parse(ev.target.result);
+          campaignState = normalizeCampaignPayload(parsed);
+          concoctSelectedBaseId = campaignState.chanceTables.concoctBases[0]?.id || null;
+          concoctSelectedReagentIds = [];
+          saveCampaignState(false);
+          const titleInp = document.getElementById('campaign-title-input');
+          if (titleInp) titleInp.value = campaignState.title;
+          renderWorkspace();
+          showToast(`Loaded "${campaignState.title}"!`, 'success');
+        } catch (err) {
+          showToast('Could not parse Campaign JSON.', 'error');
+        }
+      };
+      reader.readAsText(file);
+    }
+
+    function exportCampaignBackupJSON() {
+      let latestAtlas = {};
+      try {
+        const rawAtlas = localStorage.getItem(ATLAS_STORAGE_KEY);
+        if (rawAtlas) {
+          const parsedAtlas = JSON.parse(rawAtlas);
+          ['storyArcs', 'activeStoryArcId', 'influenceGrades', 'journalNotes', 'maps', 'activeMapId', 'selectedPinId', 'showPartyMarker', 'npcs'].forEach(k => {
+            if (parsedAtlas[k] !== undefined) latestAtlas[k] = parsedAtlas[k];
+          });
+        }
+      } catch (e) {}
+
+      const slug = String(campaignState.title || 'octopath_campaign').toLowerCase().replace(/[^a-z0-9]+/g, '_');
+      downloadJSON({
+        schema: 'octopath_campaign_chronicler_v1',
+        exportedAt: new Date().toISOString(),
+        campaign: {
+          ...campaignState,
+          ...latestAtlas,
+          campaignTitle: campaignState.title,
+          partyTravelers: campaignState.party,
+          pooledWeapons: campaignState.pooledGear
+        }
+      }, slug);
+      showToast(`Saved ${slug}.json backup!`, 'success');
+    }
+
+    // =========================================================================
+    // NAVIGATION & GLOBAL RENDER LOOP
+    // =========================================================================
+    function updateHeaderSummaries() {
+      const titleInp = document.getElementById('campaign-title-input');
+      if (titleInp && document.activeElement !== titleInp) titleInp.value = campaignState.title;
+      const pSum = document.getElementById('header-party-summary');
+      if (pSum) pSum.textContent = `${(campaignState.party || []).length} Protagonist(s)`;
+      const fSum = document.getElementById('header-fund-summary');
+      if (fSum) fSum.textContent = `🍃 ${(campaignState.partyFund || 0).toLocaleString()} Leaves`;
+    }
+
+    function renderNavTabs() {
+      const nav = document.getElementById('primary-nav-tabs');
+      if (!nav) return;
+      nav.innerHTML = TABS.map(t => `
+        <button type="button" onclick="activeTab='${t.id}'; renderWorkspace();"
+          class="px-3 py-1.5 rounded-lg text-xs font-extrabold transition ${activeTab === t.id ? 'bg-amber-500 text-slate-950 shadow' : 'text-slate-300 hover:text-white'}">
+          ${t.icon} ${t.label}
+        </button>
+      `).join('');
+    }
+
+    function renderWorkspace() {
+      renderNavTabs();
+      updateHeaderSummaries();
+      const ws = document.getElementById('chronicler-workspace');
+      if (!ws) return;
+      try {
+        if (activeTab === 'party') ws.innerHTML = renderPartyTab();
+        else if (activeTab === 'shops') ws.innerHTML = renderShopsTab();
+        else if (activeTab === 'chance') ws.innerHTML = renderChanceTableTab();
+        else ws.innerHTML = renderBattleLinkTab();
+      } catch (err) {
+        console.error('Chronicler render error:', err);
+        ws.innerHTML = `<div class="octo-panel rounded-xl p-6 text-rose-300">Error rendering tab: ${escapeHtml(err?.message || err)}</div>`;
+      }
+    }
+
+    function openModal(html) {
+      const b = document.getElementById('modal-backdrop');
+      const c = document.getElementById('modal-content');
+      if (!b || !c) return;
+      c.innerHTML = html;
+      b.classList.remove('hidden');
+    }
+
+    function closeModal() {
+      document.getElementById('modal-backdrop')?.classList.add('hidden');
+      activeSheetCharId = null;
+    }
+
+    function downloadJSON(payload, slug) {
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${slug}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function escapeJsArg(str) {
+      return String(str ?? '')
+        .replace(/\\/g, '\\\\')
+        .replace(/'/g, "\\'")
+        .replace(/"/g, '&quot;')
+        .replace(/\r?\n/g, ' ');
+    }
+
+    let toastTimer = null;
+    function showToast(msg, tone = 'info') {
+      const el = document.getElementById('toast-banner');
+      if (!el) return;
+      const styles = {
+        info: 'bg-slate-900 border-amber-400 text-amber-200',
+        success: 'bg-emerald-950 border-emerald-400 text-emerald-200',
+        error: 'bg-rose-950 border-rose-400 text-rose-200'
+      };
+      el.className = 'fixed bottom-4 right-4 z-50 px-4 py-2.5 rounded-xl border text-xs font-bold shadow-2xl ' + (styles[tone] || styles.info);
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.add('hidden'), 3200);
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      connectBattleLinkMqtt(battleLinkRoomCode);
+      renderWorkspace();
+    });
+  </script>
+</body>
+</html>

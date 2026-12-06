@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Octopath TTRPG VTT Suite — Launcher Hub</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #060a12;
+      background-image:
+        radial-gradient(circle at 18% 12%, rgba(245, 158, 11, 0.10), transparent 38%),
+        radial-gradient(circle at 82% 18%, rgba(56, 189, 248, 0.09), transparent 42%),
+        radial-gradient(circle at 50% 90%, rgba(168, 85, 247, 0.08), transparent 45%);
+      color: #f1f5f9;
+    }
+    .font-cinzel { font-family: 'Cinzel', serif; }
+    .font-mono { font-family: 'JetBrains Mono', monospace; }
+    .octo-panel {
+      background: linear-gradient(145deg, rgba(17, 24, 39, 0.94) 0%, rgba(10, 15, 28, 0.96) 100%);
+      border: 1px solid rgba(217, 119, 6, 0.35);
+      box-shadow: 0 12px 30px -6px rgba(0, 0, 0, 0.65);
+    }
+    .tool-card {
+      background: linear-gradient(155deg, rgba(15, 23, 42, 0.92) 0%, rgba(9, 13, 24, 0.96) 100%);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+    }
+    .tool-card:hover {
+      transform: translateY(-3px);
+      border-color: rgba(245, 158, 11, 0.65);
+      box-shadow: 0 16px 32px -8px rgba(245, 158, 11, 0.18);
+    }
+    ::-webkit-scrollbar { width: 7px; height: 7px; }
+    ::-webkit-scrollbar-track { background: #060a12; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #d97706; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Top Navigation Header -->
+  <header class="bg-slate-950/90 backdrop-blur border-b border-amber-500/35 px-4 py-3 sticky top-0 z-40 shadow-xl">
+    <div class="max-w-[1520px] mx-auto flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-11 h-11 rounded-2xl bg-amber-500/15 border border-amber-400/60 flex items-center justify-center text-amber-300 shadow-inner">
+          <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 2L14.8 9.2L22 12L14.8 14.8L12 22L9.2 14.8L2 12L9.2 9.2L12 2Z"/>
+          </svg>
+        </div>
+        <div>
+          <h1 class="font-cinzel text-lg sm:text-xl font-extrabold tracking-wide text-amber-200 leading-tight">
+            OCTOPATH TTRPG VTT SUITE
+          </h1>
+          <p class="text-[11px] text-slate-400">Unified Launcher Hub • Live Internet Sync • Discord Activity &amp; Netlify Ready</p>
+        </div>
+      </div>
+
+      <!-- Status Pills -->
+      <div class="flex flex-wrap items-center gap-2 text-xs">
+        <span id="discord-env-badge" class="px-2.5 py-1 rounded-xl bg-slate-900 border border-slate-700 text-slate-300 font-bold">
+          🌐 Web Browser Mode
+        </span>
+        <span id="relay-status-badge" class="px-2.5 py-1 rounded-xl bg-slate-900 border border-amber-500/40 text-amber-200 font-mono font-bold">
+          📡 Relay: Standby
+        </span>
+        <button type="button" onclick="checkHostedFilesOnServer()"
+          class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-emerald-300 font-extrabold shadow transition">
+          🔍 Check Files
+        </button>
+        <button type="button" onclick="openSetupGuideModal()"
+          class="px-3 py-1.5 rounded-xl bg-indigo-700 hover:bg-indigo-600 border border-indigo-400/50 text-white font-extrabold shadow transition">
+          🚀 Netlify &amp; Discord Guide
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Toast Notification -->
+  <div id="toast-banner" class="hidden fixed bottom-4 right-4 z-50 px-4 py-2.5 rounded-xl border text-xs font-bold shadow-2xl"></div>
+
+  <!-- Main Workspace -->
+  <main class="flex-1 max-w-[1520px] w-full mx-auto p-4 sm:p-6 space-y-6">
+
+    <!-- SESSION CONTROL BAR: Role Mode & OCTO-**** Room Sync -->
+    <section class="octo-panel rounded-2xl p-4 sm:p-5 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+        <div>
+          <h2 class="font-cinzel text-base sm:text-lg font-extrabold text-amber-200">🧭 Session Configuration &amp; Live Room Handshake</h2>
+          <p class="text-xs text-slate-400">Choose your Role and <code class="text-amber-300">OCTO-****</code> Room Code—all launched tools inherit these settings automatically.</p>
+        </div>
+        <button type="button" onclick="copyPlayerInviteLink()"
+          class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold shadow transition flex items-center gap-1.5">
+          <span>🔗 Copy Player Invite Link</span>
+        </button>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+
+        <!-- 1. Role Mode Toggle: DM Mode vs Play Mode -->
+        <div class="lg:col-span-6 bg-slate-950/90 border border-slate-800 rounded-xl p-4 flex flex-col justify-between space-y-3">
+          <div>
+            <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-300 mb-1.5">1. Table Role &amp; Visibility</div>
+            <div class="grid grid-cols-2 gap-2 bg-slate-900 p-1 rounded-xl border border-slate-800">
+              <button id="btn-role-dm" type="button" onclick="setSuiteMode('dm')"
+                class="py-2 px-3 rounded-lg text-xs font-extrabold transition">
+                🛡️ DM Mode
+              </button>
+              <button id="btn-role-play" type="button" onclick="setSuiteMode('play')"
+                class="py-2 px-3 rounded-lg text-xs font-extrabold transition">
+                🎮 Play Mode
+              </button>
+            </div>
+          </div>
+          <p id="role-mode-desc" class="text-xs text-slate-300 leading-relaxed"></p>
+        </div>
+
+        <!-- 2. Internet Room Code (OCTO-****) -->
+        <div class="lg:col-span-6 bg-slate-950/90 border border-indigo-500/40 rounded-xl p-4 flex flex-col justify-between space-y-3">
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="text-[11px] font-extrabold uppercase tracking-wider text-indigo-300">2. Internet Room Code</span>
+              <span id="room-peer-count" class="text-[11px] font-mono text-emerald-300">WSS Ready</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <input id="hub-room-code-input" type="text" maxlength="9"
+                onchange="setSuiteRoomCode(this.value)"
+                onkeydown="if(event.key==='Enter'){ this.blur(); }"
+                class="flex-1 bg-slate-900 border border-indigo-500/50 rounded-xl px-3 py-2 text-center font-mono text-base font-extrabold tracking-widest text-white uppercase focus:border-amber-400 outline-none" />
+              <button type="button" onclick="setSuiteRoomCode(generateOctoCode()); showToast('Generated new Room Code!','success');"
+                title="Generate New OCTO-**** Code"
+                class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-amber-200 text-xs font-extrabold">
+                🔄 New
+              </button>
+              <button type="button" onclick="pingRoomRelay()"
+                title="Test Live Internet Relay"
+                class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-extrabold">
+                📡 Ping
+              </button>
+            </div>
+          </div>
+          <div class="text-xs text-slate-400 flex items-center justify-between gap-2">
+            <span>Share this code with your table so every sheet syncs live across devices.</span>
+            <button type="button" onclick="copyRoomCodeOnly()" class="text-amber-300 hover:underline font-bold shrink-0">Copy Code</button>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- SUITE LAUNCHER GRID -->
+    <section class="space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 class="font-cinzel text-base sm:text-lg font-extrabold text-white">⚔️ Suite Applications</h2>
+        <span id="local-vault-summary" class="text-xs font-mono text-slate-400">Checking local save caches...</span>
+      </div>
+
+      <div id="suite-tools-grid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4"></div>
+    </section>
+
+  </main>
+
+  <!-- Footer -->
+  <footer class="border-t border-slate-800/80 px-4 py-3 text-center text-[11px] text-slate-500">
+    Octopath TTRPG VTT Suite • Built for Tabletop GMs &amp; Travelers • All JSON backups remain 100% portable &amp; backwards-compatible.
+  </footer>
+
+  <!-- Universal Modal Backdrop -->
+  <div id="modal-backdrop" class="hidden fixed inset-0 z-50 bg-slate-950/88 backdrop-blur-sm flex items-center justify-center p-3 overflow-y-auto">
+    <div id="modal-content" class="w-full max-w-3xl bg-slate-950 text-slate-100 border-2 border-amber-500/55 rounded-2xl shadow-2xl p-5 max-h-[90vh] overflow-y-auto"></div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // SHARED SUITE CONFIGURATION & URL / DISCORD AUTO-DETECTION
+    // =========================================================================
+    const SUITE_CONFIG_KEY = 'octopath_suite_config_v1';
+
+    function generateOctoCode() {
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      let out = 'OCTO-';
+      for (let i = 0; i < 4; i++) out += chars[Math.floor(Math.random() * chars.length)];
+      return out;
+    }
+
+    function normalizeOctoCode(raw) {
+      const clean = String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (!clean) return generateOctoCode();
+      return clean.startsWith('OCTO') ? `OCTO-${clean.slice(4, 8).padEnd(4, 'X')}` : `OCTO-${clean.slice(0, 4).padEnd(4, 'X')}`;
+    }
+
+    function deriveCodeFromDiscordInstance(instanceId) {
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      let hash = 2166136261;
+      const str = String(instanceId || '');
+      for (let i = 0; i < str.length; i++) {
+        hash ^= str.charCodeAt(i);
+        hash = Math.imul(hash, 16777619);
+      }
+      let suffix = '';
+      let val = Math.abs(hash);
+      for (let i = 0; i < 4; i++) {
+        suffix += chars[val % chars.length];
+        val = Math.floor(val / chars.length) + (i * 7 + 3);
+      }
+      return `OCTO-${suffix}`;
+    }
+
+    function loadSuiteConfig() {
+      const params = new URLSearchParams(window.location.search);
+      const isDiscord = params.has('frame_id') || params.has('instance_id') || window.location.hostname.endsWith('discordsays.com');
+      let saved = {};
+      try {
+        const raw = localStorage.getItem(SUITE_CONFIG_KEY);
+        if (raw) saved = JSON.parse(raw);
+      } catch (e) {}
+
+      const legacyRoom = localStorage.getItem('octopath_room_code');
+      const legacyMode = localStorage.getItem('octopath_battle_app_mode');
+
+      let mode = params.get('mode') || saved.mode || legacyMode || 'dm';
+      if (mode !== 'dm' && mode !== 'play') mode = 'dm';
+
+      let roomCode = params.get('room')
+        ? normalizeOctoCode(params.get('room'))
+        : (isDiscord && params.get('instance_id')
+            ? deriveCodeFromDiscordInstance(params.get('instance_id'))
+            : (saved.roomCode || legacyRoom || generateOctoCode()));
+
+      return {
+        mode,
+        roomCode,
+        isDiscord,
+        discordInstanceId: params.get('instance_id') || ''
+      };
+    }
+
+    let suiteConfig = loadSuiteConfig();
+
+    function saveSuiteConfig() {
+      try {
+        localStorage.setItem(SUITE_CONFIG_KEY, JSON.stringify(suiteConfig));
+        localStorage.setItem('octopath_room_code', suiteConfig.roomCode);
+        localStorage.setItem('octopath_battle_app_mode', suiteConfig.mode);
+      } catch (e) {}
+    }
+
+    // =========================================================================
+    // SUITE TOOLS CATALOG
+    // =========================================================================
+    const SUITE_TOOLS = [
+      {
+        id: 'battle',
+        file: 'octopath-combat-tracker.html',
+        icon: '⚔️',
+        title: 'Battle Sheet (Combat Tracker)',
+        badge: 'LIVE MULTI-DEVICE',
+        badgeColor: 'bg-rose-950 border-rose-500/50 text-rose-200',
+        audience: 'both',
+        desc: '20×10 tactical grid, automatic Turn Order, 5-level Buff/Debuff/Ailment engine, Break Shields, and live DM / Play Mode screenshare sync.'
+      },
+      {
+        id: 'player',
+        file: 'octopath-player-companion.html',
+        icon: '🧭',
+        title: 'Player Companion & Vault',
+        badge: 'PLAYER SELF-SERVICE',
+        badgeColor: 'bg-sky-950 border-sky-400/60 text-sky-200',
+        audience: 'play',
+        comingSoonStep: 'Step 2',
+        desc: 'Multi-campaign Traveler vault for players. Spend 60/100 EXP, manage gear, skills & personal notes, and sync only your character with the DM.'
+      },
+      {
+        id: 'chronicler',
+        file: 'octopath-campaign-chronicler.html',
+        icon: '🛡️',
+        title: 'DM Campaign Chronicler',
+        badge: 'DM MASTER HUB',
+        badgeColor: 'bg-amber-950 border-amber-400/60 text-amber-200',
+        audience: 'dm',
+        desc: 'Master Party Roster, EXP & Leaves control, 10-slot Pooled Gear, Cart & Voucher Shops, Apothecary Concoct Workbench, and Bewildering Grace.'
+      },
+      {
+        id: 'atlas',
+        file: 'octopath-story-atlas.html',
+        icon: '📖',
+        title: 'Story & World Atlas',
+        badge: 'DM LORE & MAPS',
+        badgeColor: 'bg-emerald-950 border-emerald-500/50 text-emerald-200',
+        audience: 'dm',
+        desc: 'Branching Story Arcs, Chapter scripts, interactive Town Maps with numbered Location Pins, and the full 16-Path Action NPC Matrix.'
+      },
+      {
+        id: 'forger',
+        file: 'octopath-sheet-maker.html',
+        icon: '📝',
+        title: 'Sheet & Class Forger',
+        badge: 'CHARACTER & CLASS BUILDER',
+        badgeColor: 'bg-purple-950 border-purple-500/50 text-purple-200',
+        audience: 'both',
+        desc: 'Build Travelers, Enemy Stat Blocks, Custom Classes (including universal 🌐 Neutral skills), Support Passives, and Character Story presets.'
+      },
+      {
+        id: 'database',
+        file: 'octopath-database.html',
+        icon: '📚',
+        title: 'Database & Archive Vault',
+        badge: 'COMPENDIUM',
+        badgeColor: 'bg-slate-800 border-slate-600 text-amber-200',
+        audience: 'both',
+        desc: 'Central searchable compendium for all NPCs, Bosses, Jobs, Multi-Class Skills, Gear, Maps, and Campaigns with smart duplicate merging.'
+      }
+    ];
+
+    // =========================================================================
+    // MQTT RELAY PING & LIVE PRESENCE CHECK
+    // =========================================================================
+    let hubMqtt = null;
+    let hubRelayReady = false;
+
+    function connectHubRelay() {
+      if (hubMqtt) { try { hubMqtt.end(true); } catch (e) {} }
+      hubRelayReady = false;
+      updateRelayBadge('connecting');
+
+      if (typeof mqtt === 'undefined') {
+        updateRelayBadge('offline');
+        return;
+      }
+
+      try {
+        hubMqtt = mqtt.connect('wss://broker.emqx.io:8084/mqtt', {
+          clientId: 'octo_hub_' + Math.random().toString(36).slice(2, 10),
+          clean: true,
+          reconnectPeriod: 5000
+        });
+        hubMqtt.on('connect', () => {
+          hubRelayReady = true;
+          hubMqtt.subscribe(`octopath_ttrpg_room/${suiteConfig.roomCode}`);
+          updateRelayBadge('online');
+        });
+        hubMqtt.on('message', (_topic, payload) => {
+          try {
+            const pkt = JSON.parse(payload.toString());
+            if (pkt?.type === 'HUB_PONG') {
+              showToast(`🟢 Live peer responded in room ${suiteConfig.roomCode}!`, 'success');
+            } else if (pkt?.type === 'HUB_PING') {
+              hubMqtt.publish(`octopath_ttrpg_room/${suiteConfig.roomCode}`, JSON.stringify({ type: 'HUB_PONG', roomCode: suiteConfig.roomCode }));
+            }
+          } catch (e) {}
+        });
+        hubMqtt.on('error', () => {
+          hubRelayReady = false;
+          updateRelayBadge('offline');
+        });
+      } catch (e) {
+        updateRelayBadge('offline');
+      }
+    }
+
+    function updateRelayBadge(status) {
+      const el = document.getElementById('relay-status-badge');
+      const peerEl = document.getElementById('room-peer-count');
+      if (!el) return;
+      if (status === 'online') {
+        el.className = 'px-2.5 py-1 rounded-xl bg-emerald-950/80 border border-emerald-400/60 text-emerald-200 font-mono font-bold';
+        el.textContent = `🟢 ${suiteConfig.roomCode} Online`;
+        if (peerEl) peerEl.textContent = '🟢 Internet Relay Connected';
+      } else if (status === 'connecting') {
+        el.className = 'px-2.5 py-1 rounded-xl bg-slate-900 border border-amber-500/40 text-amber-200 font-mono font-bold';
+        el.textContent = `🟡 Connecting ${suiteConfig.roomCode}...`;
+        if (peerEl) peerEl.textContent = '🟡 Connecting WSS...';
+      } else {
+        el.className = 'px-2.5 py-1 rounded-xl bg-slate-900 border border-slate-700 text-slate-300 font-mono font-bold';
+        el.textContent = `📡 ${suiteConfig.roomCode}`;
+        if (peerEl) peerEl.textContent = 'Local / Offline Ready';
+      }
+    }
+
+    function pingRoomRelay() {
+      if (!hubMqtt || !hubRelayReady) {
+        connectHubRelay();
+        showToast(`Reconnecting to WSS relay for ${suiteConfig.roomCode}...`, 'info');
+        return;
+      }
+      hubMqtt.publish(`octopath_ttrpg_room/${suiteConfig.roomCode}`, JSON.stringify({ type: 'HUB_PING', roomCode: suiteConfig.roomCode }));
+      showToast(`📡 Sent live ping to room ${suiteConfig.roomCode}...`, 'info');
+    }
+
+    // =========================================================================
+    // STATE MUTATORS & INVITE LINKS
+    // =========================================================================
+    function setSuiteMode(mode) {
+      suiteConfig.mode = mode === 'play' ? 'play' : 'dm';
+      saveSuiteConfig();
+      renderHub();
+    }
+
+    function setSuiteRoomCode(raw) {
+      suiteConfig.roomCode = normalizeOctoCode(raw);
+      saveSuiteConfig();
+      renderHub();
+      connectHubRelay();
+    }
+
+    function buildToolLaunchUrl(file) {
+      const params = new URLSearchParams();
+      params.set('mode', suiteConfig.mode);
+      params.set('room', suiteConfig.roomCode);
+      return `./${file}?${params.toString()}`;
+    }
+
+    async function checkHostedFilesOnServer() {
+      const results = [];
+      for (const tool of SUITE_TOOLS) {
+        try {
+          const res = await fetch(`./${tool.file}`, { method: 'HEAD' });
+          results.push(`${res.ok ? '✅' : '❌'} ${tool.file}${res.ok ? '' : ' (Missing / Renamed!)'}`);
+        } catch (e) {
+          results.push(`⚠️ ${tool.file} (Local preview)`);
+        }
+      }
+      const b = document.getElementById('modal-backdrop');
+      const c = document.getElementById('modal-content');
+      if (!b || !c) return;
+      c.innerHTML = `
+        <div class="space-y-4 text-xs">
+          <div class="flex items-center justify-between border-b border-slate-800 pb-2.5">
+            <h3 class="font-cinzel text-base font-extrabold text-emerald-300">🔍 Deployed Netlify File Check</h3>
+            <button type="button" onclick="closeModal()" class="px-3 py-1 rounded-lg bg-slate-800 text-white font-bold">✕ Close</button>
+          </div>
+          <p class="text-slate-300">Every file below must be in the <strong>same root folder</strong> as <code>index.html</code> with these exact lowercase filenames:</p>
+          <pre class="bg-slate-900 border border-slate-800 rounded-xl p-3.5 font-mono text-xs text-slate-100 leading-relaxed">${escapeHtml(results.join('\n'))}</pre>
+          <p class="text-[11px] text-amber-200">💡 If any file shows ❌, check your folder on your PC—browsers often save downloads as <code>Octopath TTRPG Battle Sheet.html</code> instead of <code>octopath-combat-tracker.html</code>. Rename them to match the exact names above and re-drop the folder onto Netlify!</p>
+        </div>
+      `;
+      b.classList.remove('hidden');
+    }
+
+    function closeModal() {
+      document.getElementById('modal-backdrop')?.classList.add('hidden');
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    let toastTimer = null;
+    function showToast(msg, tone = 'info') {
+      const el = document.getElementById('toast-banner');
+      if (!el) return;
+      const styles = {
+        info: 'bg-slate-900 border-amber-400 text-amber-200',
+        success: 'bg-emerald-950 border-emerald-400 text-emerald-200',
+        error: 'bg-rose-950 border-rose-400 text-rose-200'
+      };
+      el.className = 'fixed bottom-4 right-4 z-50 px-4 py-2.5 rounded-xl border text-xs font-bold shadow-2xl ' + (styles[tone] || styles.info);
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.add('hidden'), 3200);
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      saveSuiteConfig();
+      renderHub();
+      connectHubRelay();
+    });
+  </script>
+</body>
+</html>

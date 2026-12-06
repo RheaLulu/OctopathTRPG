@@ -1,0 +1,1150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Octopath TTRPG Player Companion &amp; Vault</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #070b14;
+      color: #f1f5f9;
+    }
+    .font-octo { font-family: 'Cinzel', serif; }
+    .font-mono { font-family: 'JetBrains Mono', monospace; }
+    .octo-panel {
+      background: linear-gradient(145deg, #111827 0%, #0b1120 100%);
+      border: 1px solid rgba(56, 189, 248, 0.32);
+      box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.55);
+    }
+    .octo-card {
+      background: rgba(15, 23, 42, 0.88);
+      border: 1px solid rgba(148, 163, 184, 0.18);
+    }
+    .octo-input {
+      background-color: #090e1a;
+      border: 1px solid #334155;
+      border-radius: 0.5rem;
+      padding: 0.35rem 0.6rem;
+      color: #f8fafc;
+      outline: none;
+    }
+    .octo-input:focus {
+      border-color: #38bdf8;
+    }
+    ::-webkit-scrollbar { width: 7px; height: 7px; }
+    ::-webkit-scrollbar-track { background: #070b14; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #38bdf8; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Top Navigation Header -->
+  <header class="bg-slate-950 border-b border-sky-500/35 px-4 py-3 sticky top-0 z-40 shadow-xl">
+    <div class="max-w-[1640px] mx-auto flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <a id="hub-back-link" href="index.html"
+          class="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-amber-300 text-xs font-extrabold transition">
+          🏰 Hub
+        </a>
+        <div class="w-10 h-10 rounded-xl bg-sky-500/15 border border-sky-400/50 flex items-center justify-center text-sky-300">
+          <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="9"/>
+            <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>
+          </svg>
+        </div>
+        <div>
+          <h1 class="font-octo text-base sm:text-lg font-extrabold tracking-wide text-sky-200 leading-tight">
+            PLAYER COMPANION &amp; TRAVELER VAULT
+          </h1>
+          <p class="text-[11px] text-slate-400">Multi-Campaign Character Vault • Isolated Per-Traveler Live DM Sync</p>
+        </div>
+      </div>
+
+      <!-- Room Connection & Import/Export -->
+      <div class="flex flex-wrap items-center gap-2 text-xs">
+        <div class="flex items-center gap-1 bg-slate-900 border border-indigo-500/40 rounded-xl px-2 py-1">
+          <span id="pc-relay-dot" class="font-mono font-bold text-amber-300">📡</span>
+          <input id="pc-room-input" type="text" maxlength="9"
+            onchange="connectPlayerRoom(this.value)"
+            onkeydown="if(event.key==='Enter'){ this.blur(); }"
+            class="w-24 bg-slate-950 border border-slate-700 rounded-lg px-2 py-0.5 text-center font-mono font-extrabold text-white uppercase" />
+          <button type="button" onclick="requestRosterFromDM()" title="Fetch Available Travelers from DM"
+            class="px-2 py-0.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold">
+            🔄 Sync DM
+          </button>
+        </div>
+
+        <label class="cursor-pointer px-3 py-1.5 rounded-xl bg-sky-700 hover:bg-sky-600 text-white font-extrabold shadow transition">
+          <span>📥 Import Traveler</span>
+          <input type="file" accept=".json,application/json" multiple class="hidden" onchange="importTravelerToVault(event)" />
+        </label>
+        <button type="button" onclick="exportActiveTravelerJSON()"
+          class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold shadow transition">
+          💾 Export JSON
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Toast Notification -->
+  <div id="toast-banner" class="hidden fixed bottom-4 right-4 z-50 px-4 py-2.5 rounded-xl border text-xs font-bold shadow-2xl"></div>
+
+  <!-- Main Workspace -->
+  <main id="player-workspace" class="flex-1 max-w-[1640px] w-full mx-auto p-4"></main>
+
+  <script>
+    // =========================================================================
+    // CONSTANTS, STORAGE & SUITE URL INHERITANCE
+    // =========================================================================
+    const VAULT_STORAGE_KEY = 'octopath_player_companion_vault_v1';
+    const JOB_LIBRARY_STORAGE_KEY = 'octopath_ttrpg_job_library_v1';
+    const SUITE_CONFIG_KEY = 'octopath_suite_config_v1';
+
+    const EQUIP_SLOTS = [
+      { key: 'weapon1',    label: 'Weapon 1',    isWeapon: true },
+      { key: 'weapon2',    label: 'Weapon 2',    isWeapon: true },
+      { key: 'weapon3',    label: 'Weapon 3',    isWeapon: true },
+      { key: 'weapon4',    label: 'Weapon 4',    isWeapon: true },
+      { key: 'shield',     label: 'Shield',      isWeapon: false },
+      { key: 'head',       label: 'Head',        isWeapon: false },
+      { key: 'body',       label: 'Body',        isWeapon: false },
+      { key: 'accessory1', label: 'Accessory 1', isWeapon: false },
+      { key: 'accessory2', label: 'Accessory 2', isWeapon: false },
+      { key: 'other',      label: 'Other',       isWeapon: false }
+    ];
+
+    const DAMAGE_TYPES = [
+      { id: 'sword', label: 'Sword' }, { id: 'spear', label: 'Spear' }, { id: 'dagger', label: 'Dagger' },
+      { id: 'axe', label: 'Axe' }, { id: 'bow', label: 'Bow' }, { id: 'staff', label: 'Staff' },
+      { id: 'fan', label: 'Fan' }, { id: 'tome', label: 'Tome' }, { id: 'fire', label: 'Fire' },
+      { id: 'ice', label: 'Ice' }, { id: 'lightning', label: 'Lightning' }, { id: 'wind', label: 'Wind' },
+      { id: 'light', label: 'Light' }, { id: 'dark', label: 'Dark' }
+    ];
+
+    const CORE_JOBS = {
+      Neutral: {
+        name: 'Neutral', id: 'neutral', isUniversal: true,
+        hpPerLv: 0, spPerLv: 0, pAtkPerLv: 0, pDefPerLv: 0, eAtkPerLv: 0, eDefPerLv: 0, accPerLv: 0, evaPerLv: 0, crtPerLv: 0, spdPerLv: 0,
+        weapons: [],
+        skills: [{ name: 'First Breath', sp: 4, tags: [], desc: 'Self. Restore 1d6 + 5 HP.' }],
+        supportSkills: [{ id: 'sup_neutral_grit', name: 'Traveler’s Grit', unlockLv: 1, desc: 'You Gain +10 MaxHP.' }]
+      },
+      Warrior: {
+        name: 'Warrior', id: 'warrior', hpPerLv: 8, spPerLv: 6, pAtkPerLv: 0, pDefPerLv: 0, eAtkPerLv: 0, eDefPerLv: 0, accPerLv: 0, evaPerLv: 0, crtPerLv: 0, spdPerLv: 0,
+        weapons: ['sword', 'spear'],
+        skills: [
+          { name: 'Abide', sp: 4, tags: [], desc: 'Self. Gain 3 Turns of Lv1 PhysATK Up.' },
+          { name: 'Level Slash', sp: 12, tags: ['sword'], desc: 'AoE (Same). Deal 2d6 + PhysATK Damage.' },
+          { name: 'Spearhead', sp: 10, tags: ['spear'], desc: 'Single (Same). Deal 2d6 + PhysATK + Warrior Level. Gain Swift Action.' },
+          { name: 'Cross Strike', sp: 9, tags: ['sword'], desc: 'Single (Same). Deal 2d6 + PhysATK + (Warrior Level x 3).' }
+        ],
+        supportSkills: [
+          { id: 'sup_war_1', name: 'Defense Boost', unlockLv: 1, desc: 'Use BP to Defend (+1d6 PDEF/EDEF).' },
+          { id: 'sup_war_2', name: 'Steadied Stance', unlockLv: 4, desc: 'You Gain +5 PDEF.' }
+        ]
+      },
+      Dancer: {
+        name: 'Dancer', id: 'dancer', hpPerLv: 6, spPerLv: 9, pAtkPerLv: 0, pDefPerLv: 0, eAtkPerLv: 0, eDefPerLv: 0, accPerLv: 0, evaPerLv: 0, crtPerLv: 0, spdPerLv: 0,
+        weapons: ['dagger', 'fan'],
+        skills: [
+          { name: 'Lion Dance', sp: 6, tags: [], desc: 'Single (Any). Grant Target Lv1 PhysATK Up for 3 Turns.' },
+          { name: 'Moonlight Waltz', sp: 7, tags: ['dark'], desc: 'Single (Diff). Deal 2d6 + ElemATK + (Dancer Level x 3).' },
+          { name: 'Bewildering Grace', sp: 25, tags: [], desc: 'Trigger 1–4 random effects based on BP boosted.' }
+        ],
+        supportSkills: [{ id: 'sup_dan_1', name: 'Back-up (Physical)', unlockLv: 1, desc: 'Summon Friendly NPC on Clean-Up Phase.' }]
+      },
+      Apothecary: {
+        name: 'Apothecary', id: 'apothecary', hpPerLv: 8, spPerLv: 7, pAtkPerLv: 0, pDefPerLv: 0, eAtkPerLv: 0, eDefPerLv: 0, accPerLv: 0, evaPerLv: 0, crtPerLv: 0, spdPerLv: 0,
+        weapons: ['axe', 'tome'],
+        skills: [
+          { name: 'First Aid', sp: 4, tags: [], desc: 'Single (Same). Restore 2d6 + ElemDEF + (Apothecary Level x 3).' },
+          { name: 'Amputation', sp: 10, tags: ['axe'], desc: 'Single (Same). Deal 2d6 + PhysATK + (Apothecary Level x 3).' },
+          { name: 'Rehabilitate', sp: 10, tags: [], desc: 'Single (Any). Cure ailments & grant immunity for 3 Turns.' }
+        ],
+        supportSkills: [{ id: 'sup_apo_1', name: 'Hale and Hearty', unlockLv: 4, desc: 'You Gain +20 MaxHP.' }]
+      },
+      Thief: {
+        name: 'Thief', id: 'thief', hpPerLv: 6, spPerLv: 6, pAtkPerLv: 0, pDefPerLv: 0, eAtkPerLv: 0, eDefPerLv: 0, accPerLv: 0, evaPerLv: 0, crtPerLv: 0, spdPerLv: 0,
+        weapons: ['sword', 'dagger'],
+        skills: [
+          { name: 'HP Thief', sp: 6, tags: ['dagger'], desc: 'Single (Same). Deal 2d6 + PhysATK + (Thief Level x 2) & Heal.' },
+          { name: 'SP Thief', sp: 6, tags: ['dagger'], desc: 'Single (Same). Deal 2d6 + PhysATK + (Thief Level x 2) & Restore SP.' }
+        ],
+        supportSkills: [{ id: 'sup_thf_1', name: 'Fleetfoot', unlockLv: 4, desc: 'You Gain +5 SPD.' }]
+      },
+      Hunter: {
+        name: 'Hunter', id: 'hunter', hpPerLv: 7, spPerLv: 6, pAtkPerLv: 0, pDefPerLv: 0, eAtkPerLv: 0, eDefPerLv: 0, accPerLv: 0, evaPerLv: 0, crtPerLv: 0, spdPerLv: 0,
+        weapons: ['axe', 'bow'],
+        skills: [
+          { name: 'Rain of Arrows', sp: 14, tags: ['bow'], desc: 'Single (Diff). Deal 2d6 + PhysATK + (Hunter Level x 2).' },
+          { name: 'True Strike', sp: 10, tags: ['bow'], desc: 'Single (Diff). Deal 2d6 + PhysATK + (Hunter Level x 2). +2 Crit.' }
+        ],
+        supportSkills: [{ id: 'sup_hun_1', name: 'Critical Eye', unlockLv: 4, desc: 'You Gain +1 CRT.' }]
+      },
+      Cleric: {
+        name: 'Cleric', id: 'cleric', hpPerLv: 6, spPerLv: 8, pAtkPerLv: 0, pDefPerLv: 0, eAtkPerLv: 0, eDefPerLv: 0, accPerLv: 0, evaPerLv: 0, crtPerLv: 0, spdPerLv: 0,
+        weapons: ['staff', 'fan'],
+        skills: [
+          { name: 'Heal Wounds', sp: 8, tags: [], desc: 'AoE (Area). Heal 2d6 + ElemDEF to each Target.' },
+          { name: 'Holy Light', sp: 6, tags: ['light'], desc: 'Single (Diff). Deal 2d6 + ElemATK + (Cleric Level x 3).' }
+        ],
+        supportSkills: [{ id: 'sup_cle_1', name: 'Inner Strength', unlockLv: 4, desc: 'You Gain +20 MaxSP.' }]
+      },
+      Scholar: {
+        name: 'Scholar', id: 'scholar', hpPerLv: 6, spPerLv: 9, pAtkPerLv: 0, pDefPerLv: 0, eAtkPerLv: 0, eDefPerLv: 0, accPerLv: 0, evaPerLv: 0, crtPerLv: 0, spdPerLv: 0,
+        weapons: ['staff', 'tome'],
+        skills: [
+          { name: 'Analyse', sp: 1, tags: [], desc: 'Reveal Enemy Weaknesses & HP.' },
+          { name: 'Fireball', sp: 12, tags: ['fire'], desc: 'AoE (Diff). Deal 2d6 + ElemATK Damage.' },
+          { name: 'Icewind', sp: 12, tags: ['ice'], desc: 'AoE (Diff). Deal 2d6 + ElemATK Damage.' },
+          { name: 'Lightning Bolt', sp: 12, tags: ['lightning'], desc: 'AoE (Diff). Deal 2d6 + ElemATK Damage.' }
+        ],
+        supportSkills: [{ id: 'sup_sch_1', name: 'Elemental Augmentation', unlockLv: 4, desc: 'You Gain +5 ElemATK.' }]
+      },
+      Merchant: {
+        name: 'Merchant', id: 'merchant', hpPerLv: 7, spPerLv: 7, pAtkPerLv: 0, pDefPerLv: 0, eAtkPerLv: 0, eDefPerLv: 0, accPerLv: 0, evaPerLv: 0, crtPerLv: 0, spdPerLv: 0,
+        weapons: ['spear', 'bow'],
+        skills: [
+          { name: 'Tradewinds', sp: 7, tags: ['wind'], desc: 'Single (Diff). Deal 2d6 + ElemATK + (Merchant Level x 3).' },
+          { name: 'Donate BP', sp: 3, tags: [], desc: 'Grant Target Ally +1 BP.' }
+        ],
+        supportSkills: [{ id: 'sup_mer_1', name: 'Grows On Trees', unlockLv: 1, desc: 'Once Per Session, You Find (Merchant Level x 100) Leaves.' }]
+      }
+    };
+
+    let jobLibrary = JSON.parse(JSON.stringify(CORE_JOBS));
+    function resolveJobName(raw) {
+      const clean = String(raw || '').trim();
+      if (!clean || clean.toLowerCase() === 'none') return 'None';
+      const low = clean.toLowerCase();
+      const found = Object.keys(jobLibrary).find(k => k.toLowerCase() === low || String(jobLibrary[k]?.id || '').toLowerCase() === low);
+      return found || (clean.charAt(0).toUpperCase() + clean.slice(1));
+    }
+
+    function mergeJobLibrary(ext) {
+      if (!ext || typeof ext !== 'object') return;
+      const dict = (ext.jobs && typeof ext.jobs === 'object') ? ext.jobs : ext;
+      Object.entries(dict).forEach(([k, v]) => {
+        if (k === 'none' || !v || typeof v !== 'object') return;
+        const label = String(v.label || v.name || k).trim();
+        const canon = resolveJobName(label);
+        jobLibrary[canon] = {
+          ...(jobLibrary[canon] || {}),
+          ...v,
+          id: v.id || canon.toLowerCase(),
+          name: canon,
+          label: canon,
+          skills: Array.isArray(v.learnableSkills) ? v.learnableSkills.map(sk => ({
+            name: sk.name || 'Skill', sp: sk.spCost ?? sk.sp ?? 0,
+            tags: Array.isArray(sk.damageTypes) ? [...sk.damageTypes] : (Array.isArray(sk.tags) ? [...sk.tags] : []),
+            desc: sk.details ?? sk.desc ?? ''
+          })) : (jobLibrary[canon]?.skills || []),
+          supportSkills: Array.isArray(v.supportSkills) ? v.supportSkills.map(ss => ({
+            id: ss.id || ('sup_' + Math.random().toString(36).slice(2, 6)),
+            name: ss.name || 'Support Skill',
+            unlockLv: ss.unlockLevel ?? ss.unlockLv ?? 1,
+            desc: ss.details ?? ss.desc ?? ''
+          })) : (jobLibrary[canon]?.supportSkills || [])
+        };
+      });
+    }
+    try {
+      const rawJL = localStorage.getItem(JOB_LIBRARY_STORAGE_KEY);
+      if (rawJL) mergeJobLibrary(JSON.parse(rawJL));
+    } catch (e) {}
+
+    function createEmptyEquip() {
+      const eq = {};
+      EQUIP_SLOTS.forEach(s => { eq[s.key] = { name: '', patk: 0, eatk: 0, pdef: 0, edef: 0, acc: 0, eva: 0, spd: 0, crit: 0, notes: '' }; });
+      return eq;
+    }
+
+    function normalizeTraveler(raw) {
+      const c = (raw && raw.character && typeof raw.character === 'object') ? raw.character : (raw || {});
+      const eq = createEmptyEquip();
+      if (c.equipment && typeof c.equipment === 'object') {
+        EQUIP_SLOTS.forEach(s => {
+          const src = c.equipment[s.key] || {};
+          eq[s.key] = {
+            name: String(src.name || '').trim(),
+            patk: Number(src.patk ?? src.pAtk ?? 0) || 0,
+            eatk: Number(src.eatk ?? src.eAtk ?? 0) || 0,
+            pdef: Number(src.pdef ?? src.pDef ?? 0) || 0,
+            edef: Number(src.edef ?? src.eDef ?? 0) || 0,
+            acc:  Number(src.acc ?? 0) || 0,
+            eva:  Number(src.eva ?? 0) || 0,
+            spd:  Number(src.spd ?? 0) || 0,
+            crit: Number(src.crit ?? src.crt ?? 0) || 0,
+            notes: String(src.notes || '').trim()
+          };
+        });
+      }
+      const rawSkills = Array.isArray(c.customSkills) ? c.customSkills : (Array.isArray(c.skills) ? c.skills.filter(sk => !sk.isStandard) : []);
+      return {
+        id: c.id || ('pc_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6)),
+        campaignTag: String(c.campaignTag || 'Main Campaign').trim(),
+        linkedChroniclerId: String(c.linkedChroniclerId || '').trim(),
+        name: String(c.name || 'New Traveler').trim(),
+        job: resolveJobName(c.job || 'Warrior'),
+        jobLevel: Math.max(1, parseInt(c.jobLevel, 10) || 1),
+        secondaryJob: resolveJobName(c.secondaryJob || 'None'),
+        secondaryJobLevel: Math.max(1, parseInt(c.secondaryJobLevel, 10) || 1),
+        color: c.color || '#38bdf8',
+        leaves: Math.max(0, Number(c.leaves ?? 500) || 0),
+        exp: Math.max(0, Number(c.exp ?? 0) || 0),
+        stats: {
+          str: Number(c.stats?.str ?? 10) || 0,
+          dex: Number(c.stats?.dex ?? 10) || 0,
+          int: Number(c.stats?.int ?? 10) || 0,
+          cha: Number(c.stats?.cha ?? 10) || 0,
+          per: Number(c.stats?.per ?? 10) || 0,
+          lck: Number(c.stats?.lck ?? 10) || 0
+        },
+        equipment: eq,
+        inventory: Array.isArray(c.inventory) ? c.inventory.map((it, i) => ({
+          id: it.id || ('inv_' + i),
+          name: String(it.name || 'Item').trim(),
+          qty: Math.max(1, parseInt(it.qty, 10) || 1),
+          notes: String(it.notes || '').trim()
+        })) : [],
+        customSkills: rawSkills.map((sk, i) => ({
+          id: sk.id || ('csk_' + i),
+          name: String(sk.name || 'Skill').trim(),
+          spCost: Math.max(0, parseInt(sk.spCost ?? sk.sp, 10) || 0),
+          damageTypes: Array.isArray(sk.damageTypes) ? [...sk.damageTypes] : (Array.isArray(sk.tags) ? [...sk.tags] : []),
+          details: String(sk.details ?? sk.desc ?? '').trim()
+        })),
+        unlockedSupportSkills: Array.isArray(c.unlockedSupportSkills) ? [...c.unlockedSupportSkills] : [],
+        equippedSupportSkillIds: Array.isArray(c.equippedSupportSkillIds) ? [...c.equippedSupportSkillIds] : [],
+        characterStory: {
+          origin: String(c.characterStory?.origin || ''),
+          homeland: String(c.characterStory?.homeland || ''),
+          experience: String(c.characterStory?.experience || ''),
+          rft: String(c.characterStory?.rft || '')
+        },
+        sessionNotes: String(c.sessionNotes || '')
+      };
+    }
+
+    function calculateStats(c) {
+      const s = c.stats || { str: 10, dex: 10, int: 10, cha: 10, per: 10, lck: 10 };
+      const eq = { patk: 0, eatk: 0, pdef: 0, edef: 0, acc: 0, eva: 0, spd: 0, crit: 0 };
+      EQUIP_SLOTS.forEach(sl => {
+        const it = c.equipment?.[sl.key] || {};
+        if (!sl.isWeapon) { eq.patk += Number(it.patk) || 0; eq.eatk += Number(it.eatk) || 0; }
+        eq.pdef += Number(it.pdef) || 0; eq.edef += Number(it.edef) || 0;
+        eq.acc  += Number(it.acc)  || 0; eq.eva  += Number(it.eva)  || 0;
+        eq.spd  += Number(it.spd)  || 0; eq.crit += Number(it.crit) || 0;
+      });
+      const pj = jobLibrary[c.job] || CORE_JOBS.Warrior;
+      const sj = (c.secondaryJob && c.secondaryJob !== 'None') ? jobLibrary[c.secondaryJob] : null;
+      const pLv = Math.max(1, parseInt(c.jobLevel, 10) || 1);
+      const sLv = Math.max(1, parseInt(c.secondaryJobLevel, 10) || 1);
+      const jMod = (prop) => Math.floor((((Number(pj?.[prop]) || 0) * pLv) + (sj ? (Number(sj[prop]) || 0) * sLv : 0)) + 1e-9);
+      return {
+        maxHp: Math.max(1, 20 + (s.cha || 0) + (s.str || 0) + jMod('hpPerLv')),
+        maxSp: Math.max(0, 10 + (s.int || 0) + (s.cha || 0) + jMod('spPerLv')),
+        patk: Math.floor(((s.str || 0) + (s.dex || 0)) / 2) + eq.patk + jMod('pAtkPerLv'),
+        pdef: Math.floor(((s.str || 0) + (s.lck || 0)) / 2) + eq.pdef + jMod('pDefPerLv'),
+        eatk: Math.floor(((s.int || 0) + (s.per || 0)) / 2) + eq.eatk + jMod('eAtkPerLv'),
+        edef: Math.floor(((s.int || 0) + (s.lck || 0)) / 2) + eq.edef + jMod('eDefPerLv'),
+        acc:  (s.per || 0) + eq.acc + jMod('accPerLv'),
+        eva:  ((s.dex || 0) + 5) + eq.eva + jMod('evaPerLv'),
+        crit: ((s.lck || 0) - 5) + eq.crit + jMod('crtPerLv'),
+        spd:  ((s.dex || 0) + (s.per || 0)) + eq.spd + jMod('spdPerLv')
+      };
+    }
+
+    function loadVault() {
+      try {
+        const raw = localStorage.getItem(VAULT_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed.travelers) && parsed.travelers.length > 0) {
+            return {
+              activeId: parsed.activeId || parsed.travelers[0].id,
+              travelers: parsed.travelers.map(normalizeTraveler)
+            };
+          }
+        }
+      } catch (e) {}
+      const starter = normalizeTraveler({ name: 'My Traveler', job: 'Warrior', jobLevel: 1, leaves: 500, exp: 0 });
+      return { activeId: starter.id, travelers: [starter] };
+    }
+
+    let vault = loadVault();
+    let activeSubTab = 'sheet'; // 'sheet' | 'skills' | 'gear' | 'notes'
+    let dmRosterChoices = [];
+    let liveCombatHud = null;
+
+    function getActiveTraveler() {
+      let c = vault.travelers.find(t => t.id === vault.activeId);
+      if (!c && vault.travelers.length > 0) {
+        c = vault.travelers[0];
+        vault.activeId = c.id;
+      }
+      return c || null;
+    }
+
+    function saveVault(pushToDM = true) {
+      try { localStorage.setItem(VAULT_STORAGE_KEY, JSON.stringify(vault)); } catch (e) {}
+      if (pushToDM) pushClaimedCharacterToDM();
+    }
+
+    // =========================================================================
+    // ISOLATED PER-CHARACTER LIVE SYNC (DM CHRONICLER & BATTLE SHEET HUD)
+    // =========================================================================
+    const PC_CLIENT_ID = 'pc_' + Math.random().toString(36).slice(2, 10);
+    const partySyncBC = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('octopath_player_party_sync_v1') : null;
+    const battleHudBC = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('octopath_battle_room_v3') : null;
+
+    function normalizeOctoCode(raw) {
+      const clean = String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (!clean) return 'OCTO-1234';
+      return clean.startsWith('OCTO') ? `OCTO-${clean.slice(4, 8).padEnd(4, 'X')}` : `OCTO-${clean.slice(0, 4).padEnd(4, 'X')}`;
+    }
+
+    function detectInitialRoomCode() {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('room')) return normalizeOctoCode(params.get('room'));
+      try {
+        const cfg = JSON.parse(localStorage.getItem(SUITE_CONFIG_KEY) || '{}');
+        if (cfg.roomCode) return normalizeOctoCode(cfg.roomCode);
+      } catch (e) {}
+      return normalizeOctoCode(localStorage.getItem('octopath_room_code') || 'OCTO-1234');
+    }
+
+    let roomCode = detectInitialRoomCode();
+    let pcMqtt = null;
+    let pcMqttReady = false;
+
+    function updateHubBackLink() {
+      const a = document.getElementById('hub-back-link');
+      if (a) a.href = `index.html?mode=play&room=${encodeURIComponent(roomCode)}`;
+    }
+
+    function publishPartyPacket(pkt) {
+      const payload = { ...pkt, sender: PC_CLIENT_ID, roomCode };
+      if (partySyncBC) { try { partySyncBC.postMessage(payload); } catch (e) {} }
+      if (pcMqtt && pcMqttReady) {
+        try { pcMqtt.publish(`octopath_ttrpg_party/${roomCode}`, JSON.stringify(payload), { qos: 0 }); } catch (e) {}
+      }
+    }
+
+    function requestRosterFromDM() {
+      publishPartyPacket({ type: 'PLAYER_REQUEST_ROSTER' });
+      showToast(`📡 Requested Traveler roster from DM (${roomCode})...`, 'info');
+    }
+
+    function pushClaimedCharacterToDM() {
+      const c = getActiveTraveler();
+      if (!c || !c.linkedChroniclerId) return;
+      publishPartyPacket({
+        type: 'PLAYER_CHAR_UPDATE',
+        targetChroniclerId: c.linkedChroniclerId,
+        traveler: {
+          ...c,
+          id: c.linkedChroniclerId
+        }
+      });
+    }
+
+    function handleIncomingPartyPacket(pkt) {
+      if (!pkt || pkt.sender === PC_CLIENT_ID || pkt.roomCode !== roomCode) return;
+
+      if (pkt.type === 'DM_ROSTER_LIST' && Array.isArray(pkt.roster)) {
+        if (pkt.jobLibrary) {
+          mergeJobLibrary(pkt.jobLibrary);
+          try { localStorage.setItem(JOB_LIBRARY_STORAGE_KEY, JSON.stringify(jobLibrary)); } catch (e) {}
+        }
+        dmRosterChoices = pkt.roster;
+        const c = getActiveTraveler();
+        // If our active traveler is already linked to a DM character, auto-pull latest DM state!
+        if (c && c.linkedChroniclerId) {
+          const match = pkt.roster.find(r => r.id === c.linkedChroniclerId);
+          if (match) applyDmCharacterSnapshot(c, match, false);
+        }
+        renderWorkspace();
+      } else if (pkt.type === 'DM_CHAR_PUSH' && pkt.traveler) {
+        const c = getActiveTraveler();
+        if (c && c.linkedChroniclerId && c.linkedChroniclerId === pkt.traveler.id) {
+          if (pkt.jobLibrary) mergeJobLibrary(pkt.jobLibrary);
+          applyDmCharacterSnapshot(c, pkt.traveler, true);
+        }
+      }
+    }
+
+    function applyDmCharacterSnapshot(localTrav, dmTrav, notifyUser = true) {
+      const norm = normalizeTraveler(dmTrav);
+      const keepNotes = localTrav.sessionNotes;
+      const keepTag = localTrav.campaignTag;
+      const keepId = localTrav.id;
+      Object.assign(localTrav, norm, {
+        id: keepId,
+        linkedChroniclerId: dmTrav.id,
+        campaignTag: keepTag,
+        sessionNotes: keepNotes
+      });
+      saveVault(false);
+      renderWorkspace();
+      if (notifyUser) showToast(`🔄 Updated "${localTrav.name}" from DM Chronicler!`, 'success');
+    }
+
+    function claimDmCharacterSlot(dmId) {
+      const chosen = dmRosterChoices.find(r => r.id === dmId);
+      if (!chosen) return;
+      // Check if we already have a vault entry linked to this DM character
+      let existing = vault.travelers.find(t => t.linkedChroniclerId === dmId);
+      if (existing) {
+        vault.activeId = existing.id;
+        applyDmCharacterSnapshot(existing, chosen, true);
+      } else {
+        const c = getActiveTraveler();
+        if (c) {
+          c.linkedChroniclerId = dmId;
+          applyDmCharacterSnapshot(c, chosen, true);
+        }
+      }
+    }
+
+    function unlinkDmCharacterSlot() {
+      const c = getActiveTraveler();
+      if (!c) return;
+      c.linkedChroniclerId = '';
+      saveVault(false);
+      renderWorkspace();
+      showToast('Unlinked character from DM room.', 'info');
+    }
+
+    function handleIncomingBattleHud(pkt) {
+      if (!pkt || pkt.roomCode !== roomCode || pkt.type !== 'STATE_SYNC' || !pkt.state) return;
+      const c = getActiveTraveler();
+      if (!c) return;
+      const ally = (pkt.state.allies || []).find(a =>
+        (c.linkedChroniclerId && a.chroniclerId === c.linkedChroniclerId) ||
+        String(a.name || '').trim().toLowerCase() === String(c.name || '').trim().toLowerCase()
+      );
+      if (ally) {
+        liveCombatHud = {
+          round: pkt.state.round || 1,
+          hp: ally.hp, maxHp: ally.maxHp,
+          sp: ally.sp, maxSp: ally.maxSp,
+          bp: ally.bp, maxBp: ally.maxBp || 5,
+          statusEffects: ally.statusEffects || []
+        };
+        renderWorkspace();
+      }
+    }
+
+    if (partySyncBC) partySyncBC.onmessage = (ev) => handleIncomingPartyPacket(ev.data);
+    if (battleHudBC) battleHudBC.onmessage = (ev) => handleIncomingBattleHud(ev.data);
+
+    function connectPlayerRoom(rawCode) {
+      roomCode = normalizeOctoCode(rawCode);
+      localStorage.setItem('octopath_room_code', roomCode);
+      updateHubBackLink();
+      const inp = document.getElementById('pc-room-input');
+      if (inp) inp.value = roomCode;
+
+      if (pcMqtt) { try { pcMqtt.end(true); } catch (e) {} }
+      pcMqttReady = false;
+      const dot = document.getElementById('pc-relay-dot');
+      if (dot) dot.textContent = '🟡';
+
+      if (typeof mqtt !== 'undefined') {
+        try {
+          pcMqtt = mqtt.connect('wss://broker.emqx.io:8084/mqtt', {
+            clientId: 'octo_pc_' + Math.random().toString(36).slice(2, 10),
+            clean: true,
+            reconnectPeriod: 4000
+          });
+          pcMqtt.on('connect', () => {
+            pcMqttReady = true;
+            if (dot) dot.textContent = '🟢';
+            pcMqtt.subscribe(`octopath_ttrpg_party/${roomCode}`);
+            pcMqtt.subscribe(`octopath_ttrpg_room/${roomCode}`);
+            requestRosterFromDM();
+          });
+          pcMqtt.on('message', (topic, payload) => {
+            try {
+              const pkt = JSON.parse(payload.toString());
+              if (topic.startsWith('octopath_ttrpg_party/')) handleIncomingPartyPacket(pkt);
+              else if (topic.startsWith('octopath_ttrpg_room/')) handleIncomingBattleHud(pkt);
+            } catch (e) {}
+          });
+          pcMqtt.on('error', () => {
+            pcMqttReady = false;
+            if (dot) dot.textContent = '📡';
+          });
+        } catch (e) {}
+      }
+      requestRosterFromDM();
+    }
+
+    // =========================================================================
+    // VAULT & CHARACTER MUTATORS
+    // =========================================================================
+    function createNewVaultCharacter() {
+      const n = vault.travelers.length + 1;
+      const t = normalizeTraveler({ name: `Traveler ${n}`, campaignTag: 'Campaign ' + n, job: 'Warrior', jobLevel: 1, leaves: 500, exp: 0 });
+      vault.travelers.push(t);
+      vault.activeId = t.id;
+      saveVault(false);
+      renderWorkspace();
+      showToast(`Created "${t.name}" in your Vault!`, 'success');
+    }
+
+    function deleteVaultCharacter(id) {
+      if (vault.travelers.length <= 1) {
+        showToast('Keep at least 1 Traveler in your Vault!', 'error');
+        return;
+      }
+      vault.travelers = vault.travelers.filter(t => t.id !== id);
+      if (vault.activeId === id) vault.activeId = vault.travelers[0].id;
+      saveVault(false);
+      renderWorkspace();
+    }
+
+    function spendPlayerExpStat(statKey) {
+      const c = getActiveTraveler();
+      if (!c || (c.exp || 0) < 60) return;
+      c.exp -= 60;
+      c.stats[statKey] = (c.stats[statKey] || 0) + 1;
+      saveVault(true);
+      renderWorkspace();
+      showToast(`Spent 60 EXP for +1 ${statKey.toUpperCase()}!`, 'success');
+    }
+
+    function spendPlayerExpLevel(which) {
+      const c = getActiveTraveler();
+      if (!c || (c.exp || 0) < 100) return;
+      c.exp -= 100;
+      if (which === 'secondary' && c.secondaryJob && c.secondaryJob !== 'None') {
+        c.secondaryJobLevel = (c.secondaryJobLevel || 1) + 1;
+      } else {
+        c.jobLevel = (c.jobLevel || 1) + 1;
+      }
+      saveVault(true);
+      renderWorkspace();
+      showToast(`Spent 100 EXP to Level Up!`, 'success');
+    }
+
+    function learnSkillFromPool() {
+      const c = getActiveTraveler();
+      const idx = parseInt(document.getElementById('pc-learn-skill-sel')?.value, 10);
+      if (!c || isNaN(idx)) return;
+      const pool = getLearnablePool(c);
+      const sk = pool[idx];
+      if (!sk) return;
+      c.customSkills.push({
+        id: 'csk_' + Date.now().toString(36),
+        name: sk.name,
+        spCost: sk.sp || 0,
+        damageTypes: [...(sk.tags || [])],
+        details: sk.desc || ''
+      });
+      saveVault(true);
+      renderWorkspace();
+      showToast(`Learned "${sk.name}"!`, 'success');
+    }
+
+    function toggleSupportEquip(supId) {
+      const c = getActiveTraveler();
+      if (!c) return;
+      const idx = c.equippedSupportSkillIds.indexOf(supId);
+      if (idx !== -1) c.equippedSupportSkillIds.splice(idx, 1);
+      else if (c.equippedSupportSkillIds.length < 4) c.equippedSupportSkillIds.push(supId);
+      else { showToast('Max 4 Support Skills equipped!', 'error'); return; }
+      saveVault(true);
+      renderWorkspace();
+    }
+
+    function addBagItem() {
+      const c = getActiveTraveler();
+      const name = (document.getElementById('pc-bag-name')?.value || '').trim();
+      if (!c || !name) return;
+      const qty = Math.max(1, parseInt(document.getElementById('pc-bag-qty')?.value, 10) || 1);
+      const notes = (document.getElementById('pc-bag-notes')?.value || '').trim();
+      const ex = c.inventory.find(i => i.name.toLowerCase() === name.toLowerCase());
+      if (ex) { ex.qty += qty; if (notes) ex.notes = notes; }
+      else c.inventory.push({ id: 'inv_' + Date.now().toString(36), name, qty, notes });
+      saveVault(true);
+      renderWorkspace();
+    }
+
+    function adjustBagQty(itemId, delta) {
+      const c = getActiveTraveler();
+      if (!c) return;
+      const idx = c.inventory.findIndex(i => i.id === itemId);
+      if (idx === -1) return;
+      c.inventory[idx].qty += delta;
+      if (c.inventory[idx].qty <= 0) c.inventory.splice(idx, 1);
+      saveVault(true);
+      renderWorkspace();
+    }
+
+    function importTravelerToVault(event) {
+      const files = Array.from(event.target.files || []);
+      event.target.value = '';
+      files.forEach(file => {
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          try {
+            const parsed = JSON.parse(ev.target.result);
+            if (parsed.customJobMeta) mergeJobLibrary(parsed.customJobMeta);
+            const trav = normalizeTraveler(parsed);
+            trav.id = 'pc_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 5);
+            vault.travelers.push(trav);
+            vault.activeId = trav.id;
+            saveVault(false);
+            renderWorkspace();
+            showToast(`Imported "${trav.name}" into your Vault!`, 'success');
+          } catch (err) {
+            showToast('Invalid Traveler JSON file.', 'error');
+          }
+        };
+        reader.readAsText(file);
+      });
+    }
+
+    function exportActiveTravelerJSON() {
+      const c = getActiveTraveler();
+      if (!c) return;
+      const calc = calculateStats(c);
+      const slug = 'octopath_ally_' + String(c.name || 'traveler').toLowerCase().replace(/[^a-z0-9]+/g, '_');
+      const payload = {
+        schema: 'octopath_character_sheet_v1',
+        sheetType: 'ally',
+        exportedAt: new Date().toISOString(),
+        character: {
+          ...c,
+          hp: calc.maxHp, maxHp: calc.maxHp,
+          sp: calc.maxSp, maxSp: calc.maxSp,
+          bp: 1, maxBp: 5
+        }
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${slug}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      showToast(`Exported ${slug}.json!`, 'success');
+    }
+
+    function getLearnablePool(c) {
+      const pool = [];
+      [c.job, c.secondaryJob, 'Neutral'].forEach(jName => {
+        if (!jName || jName === 'None') return;
+        const jObj = jobLibrary[jName];
+        if (!jObj) return;
+        const prefix = jObj.isUniversal ? '🌐 ' : '';
+        (jObj.skills || []).forEach(sk => {
+          pool.push({ ...sk, _label: '[' + prefix + jObj.name + '] ' + sk.name + ' (' + sk.sp + ' SP)' });
+        });
+      });
+      return pool;
+    }
+
+    // =========================================================================
+    // RENDERING
+    // =========================================================================
+    function renderWorkspace() {
+      const ws = document.getElementById('player-workspace');
+      const c = getActiveTraveler();
+      if (!ws || !c) return;
+
+      const calc = calculateStats(c);
+      const selectableJobs = Object.keys(jobLibrary).filter(k => !jobLibrary[k]?.isUniversal);
+      const learnablePool = getLearnablePool(c);
+      const canStat = (c.exp || 0) >= 60;
+      const canLv = (c.exp || 0) >= 100;
+      const hasSub = Boolean(c.secondaryJob && c.secondaryJob !== 'None');
+
+      // Sync unlocked support skills including 🌐 Neutral
+      const unlockedSup = [...(c.unlockedSupportSkills || [])];
+      [
+        { jName: c.job, lv: c.jobLevel },
+        { jName: c.secondaryJob, lv: c.secondaryJobLevel },
+        { jName: 'Neutral', lv: Math.max(c.jobLevel || 1, c.secondaryJobLevel || 1) }
+      ].forEach(({ jName, lv }) => {
+        if (!jName || jName === 'None') return;
+        const jObj = jobLibrary[jName];
+        (jObj?.supportSkills || []).forEach(ss => {
+          if ((lv || 1) >= (ss.unlockLv || 1) && !unlockedSup.some(u => u.name === ss.name)) {
+            unlockedSup.push({ id: ss.id, name: ss.name, details: ss.desc, sourceJobLabel: (jObj.isUniversal ? '🌐 ' : '') + jObj.name, unlockLevel: ss.unlockLv || 1 });
+          }
+        });
+      });
+      c.unlockedSupportSkills = unlockedSup;
+
+      let subViewHTML = '';
+      if (activeSubTab === 'sheet') {
+        subViewHTML = `
+          <div class="space-y-4">
+            <!-- Identity & Jobs -->
+            <div class="octo-panel rounded-2xl p-4 space-y-3">
+              <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                <div class="sm:col-span-4">
+                  <label class="block text-[10px] font-bold text-slate-400">Traveler Name</label>
+                  <input type="text" value="${escapeHtml(c.name)}" onchange="getActiveTraveler().name=this.value; saveVault(true); renderWorkspace();"
+                    class="octo-input w-full mt-1 font-bold text-white" />
+                </div>
+                <div class="sm:col-span-3">
+                  <label class="block text-[10px] font-bold text-amber-300">Primary Job</label>
+                  <select onchange="getActiveTraveler().job=this.value; saveVault(true); renderWorkspace();" class="octo-input w-full mt-1 font-bold text-amber-200">
+                    ${selectableJobs.map(j => `<option value="${escapeHtml(j)}" ${c.job === j ? 'selected' : ''}>${escapeHtml(j)}</option>`).join('')}
+                  </select>
+                </div>
+                <div class="sm:col-span-1">
+                  <label class="block text-[10px] font-bold text-amber-300">Lv</label>
+                  <input type="number" min="1" value="${c.jobLevel}" onchange="getActiveTraveler().jobLevel=Math.max(1,parseInt(this.value,10)||1); saveVault(true); renderWorkspace();"
+                    class="octo-input w-full mt-1 text-center font-mono text-amber-200" />
+                </div>
+                <div class="sm:col-span-3">
+                  <label class="block text-[10px] font-bold text-sky-300">Secondary Job</label>
+                  <select onchange="getActiveTraveler().secondaryJob=this.value; saveVault(true); renderWorkspace();" class="octo-input w-full mt-1 font-bold text-sky-200">
+                    <option value="None" ${c.secondaryJob === 'None' ? 'selected' : ''}>None</option>
+                    ${selectableJobs.map(j => `<option value="${escapeHtml(j)}" ${c.secondaryJob === j ? 'selected' : ''}>${escapeHtml(j)}</option>`).join('')}
+                  </select>
+                </div>
+                <div class="sm:col-span-1">
+                  <label class="block text-[10px] font-bold text-sky-300">Sub</label>
+                  <input type="number" min="1" value="${c.secondaryJobLevel}" onchange="getActiveTraveler().secondaryJobLevel=Math.max(1,parseInt(this.value,10)||1); saveVault(true); renderWorkspace();"
+                    class="octo-input w-full mt-1 text-center font-mono text-sky-200" />
+                </div>
+              </div>
+
+              <!-- Calculated Vitals & Stats -->
+              <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center font-mono pt-1">
+                <div class="bg-emerald-950/60 border border-emerald-500/40 rounded-xl p-2"><span class="block text-[9.5px] text-emerald-300">MAX HP</span><strong class="text-base text-white">${calc.maxHp}</strong></div>
+                <div class="bg-sky-950/60 border border-sky-500/40 rounded-xl p-2"><span class="block text-[9.5px] text-sky-300">MAX SP</span><strong class="text-base text-white">${calc.maxSp}</strong></div>
+                <div class="bg-slate-950 border border-slate-800 rounded-xl p-2"><span class="block text-[9.5px] text-slate-400">P.ATK / P.DEF</span><strong class="text-sm text-amber-200">${calc.patk} / ${calc.pdef}</strong></div>
+                <div class="bg-slate-950 border border-slate-800 rounded-xl p-2"><span class="block text-[9.5px] text-slate-400">E.ATK / E.DEF</span><strong class="text-sm text-purple-200">${calc.eatk} / ${calc.edef}</strong></div>
+                <div class="bg-slate-950 border border-slate-800 rounded-xl p-2 col-span-2 sm:col-span-1"><span class="block text-[9.5px] text-slate-400">ACC/EVA/CRT/SPD</span><strong class="text-xs text-white">${calc.acc}/${calc.eva}/${calc.crit}/${calc.spd}</strong></div>
+              </div>
+            </div>
+
+            <!-- Leaves, EXP & EXP Spending -->
+            <div class="octo-panel rounded-2xl p-4 space-y-3">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 font-mono">
+                <div class="octo-card rounded-xl p-3 flex items-center justify-between">
+                  <span class="text-amber-300 font-bold">🍃 Personal Leaves</span>
+                  <input type="number" min="0" value="${c.leaves ?? 0}" onchange="getActiveTraveler().leaves=Math.max(0,parseInt(this.value,10)||0); saveVault(true); renderWorkspace();"
+                    class="octo-input w-28 text-right font-extrabold text-amber-200" />
+                </div>
+                <div class="octo-card rounded-xl p-3 flex items-center justify-between">
+                  <span class="text-indigo-300 font-bold">✨ Available EXP</span>
+                  <input type="number" min="0" value="${c.exp ?? 0}" onchange="getActiveTraveler().exp=Math.max(0,parseInt(this.value,10)||0); saveVault(true); renderWorkspace();"
+                    class="octo-input w-28 text-right font-extrabold text-indigo-200" />
+                </div>
+              </div>
+
+              <div class="octo-card rounded-xl p-3 space-y-2.5 border border-indigo-500/35">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <span class="font-bold text-indigo-200">⚡ Spend EXP (Auto-Syncs with DM)</span>
+                  <div class="flex flex-wrap gap-1.5">
+                    <button type="button" ${canLv ? '' : 'disabled'} onclick="spendPlayerExpLevel('primary')"
+                      class="px-3 py-1 rounded-lg font-extrabold text-[11px] ${canLv ? 'bg-amber-500 hover:bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-500 cursor-not-allowed'}">
+                      100 EXP → +1 ${escapeHtml(c.job)} Lv
+                    </button>
+                    ${hasSub ? `<button type="button" ${canLv ? '' : 'disabled'} onclick="spendPlayerExpLevel('secondary')"
+                      class="px-3 py-1 rounded-lg font-extrabold text-[11px] ${canLv ? 'bg-sky-500 hover:bg-sky-400 text-slate-950' : 'bg-slate-800 text-slate-500 cursor-not-allowed'}">
+                      100 EXP → +1 ${escapeHtml(c.secondaryJob)} Lv
+                    </button>` : ''}
+                  </div>
+                </div>
+                <div class="grid grid-cols-3 sm:grid-cols-6 gap-2 text-center font-mono">
+                  ${['str', 'dex', 'int', 'cha', 'per', 'lck'].map(st => `
+                    <div class="bg-slate-950 border border-slate-800 rounded-xl p-2 space-y-1">
+                      <div class="text-[10px] font-bold uppercase text-amber-300">${st}</div>
+                      <input type="number" value="${c.stats?.[st] ?? 10}" onchange="getActiveTraveler().stats['${st}']=parseInt(this.value,10)||0; saveVault(true); renderWorkspace();"
+                        class="octo-input w-full text-center font-extrabold text-white py-0.5" />
+                      <button type="button" ${canStat ? '' : 'disabled'} onclick="spendPlayerExpStat('${st}')"
+                        class="w-full py-0.5 rounded text-[10px] font-bold ${canStat ? 'bg-indigo-600 hover:bg-indigo-500 text-white' : 'bg-slate-900 text-slate-600 cursor-not-allowed'}">
+                        +1 (60 EXP)
+                      </button>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      } else if (activeSubTab === 'skills') {
+        subViewHTML = `
+          <div class="space-y-4">
+            <div class="octo-panel rounded-2xl p-4 space-y-3">
+              <div class="font-octo text-sm font-bold text-amber-200 border-b border-slate-800 pb-2">✨ Active Skills (Includes 🌐 Neutral Universal Pool)</div>
+              <div class="flex gap-2">
+                <select id="pc-learn-skill-sel" class="octo-input flex-1">
+                  ${learnablePool.map((sk, i) => `<option value="${i}">${escapeHtml(sk._label)}</option>`).join('')}
+                </select>
+                <button type="button" onclick="learnSkillFromPool()" class="px-4 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold">+ Learn</button>
+              </div>
+              <div class="space-y-1.5">
+                ${(c.customSkills || []).length === 0
+                  ? '<div class="text-slate-500 italic py-3">No learned skills yet.</div>'
+                  : c.customSkills.map((sk, idx) => `
+                      <div class="octo-card rounded-xl p-3 flex items-center justify-between gap-2">
+                        <div>
+                          <strong class="text-white">${escapeHtml(sk.name)}</strong>
+                          <span class="ml-1.5 px-1.5 py-0.2 rounded bg-sky-950 border border-sky-500/40 font-mono text-[10px] text-sky-300">${sk.spCost || 0} SP</span>
+                          <div class="text-[11px] text-slate-400 mt-0.5">${escapeHtml(sk.details || '')}</div>
+                        </div>
+                        <button type="button" onclick="getActiveTraveler().customSkills.splice(${idx},1); saveVault(true); renderWorkspace();" class="px-2 py-1 rounded bg-slate-800 hover:bg-rose-700 text-slate-300">✕</button>
+                      </div>
+                    `).join('')}
+              </div>
+            </div>
+
+            <div class="octo-panel rounded-2xl p-4 space-y-3">
+              <div class="font-octo text-sm font-bold text-purple-200 border-b border-slate-800 pb-2">🔰 Support Skills (Equipped: ${(c.equippedSupportSkillIds || []).length}/4 • Includes 🌐 Neutral)</div>
+              <div class="space-y-1.5">
+                ${unlockedSup.map(ss => {
+                  const eq = (c.equippedSupportSkillIds || []).includes(ss.id);
+                  return `
+                    <div class="octo-card rounded-xl p-3 flex items-center justify-between gap-2 border ${eq ? 'border-purple-400' : 'border-slate-800'}">
+                      <div>
+                        <span class="text-purple-300 font-mono">[${escapeHtml(ss.sourceJobLabel)}]</span>
+                        <strong class="text-white ml-1">${escapeHtml(ss.name)}</strong>
+                        <div class="text-[11px] text-slate-400 mt-0.5">${escapeHtml(ss.details || '')}</div>
+                      </div>
+                      <button type="button" onclick="toggleSupportEquip('${escapeJsArg(ss.id)}')"
+                        class="px-3 py-1 rounded-lg font-extrabold ${eq ? 'bg-purple-600 text-white' : 'bg-slate-800 text-slate-300'}">
+                        ${eq ? '★ Equipped' : 'Equip'}
+                      </button>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+          </div>
+        `;
+      } else if (activeSubTab === 'gear') {
+        subViewHTML = `
+          <div class="grid grid-cols-1 xl:grid-cols-12 gap-4">
+            <div class="xl:col-span-7 octo-panel rounded-2xl p-4 space-y-2.5">
+              <div class="font-octo text-sm font-bold text-amber-200 border-b border-slate-800 pb-2">⚔️ 10-Slot Equipment Loadout</div>
+              ${EQUIP_SLOTS.map(slot => {
+                const it = c.equipment?.[slot.key] || { name: '', patk: 0, eatk: 0, pdef: 0, edef: 0, acc: 0, eva: 0, spd: 0, crit: 0 };
+                return `
+                  <div class="octo-card rounded-xl p-2.5 space-y-1.5">
+                    <div class="flex items-center gap-2">
+                      <span class="w-24 text-[10.5px] font-extrabold uppercase ${slot.isWeapon ? 'text-amber-300' : 'text-sky-300'}">${slot.label}</span>
+                      <input type="text" value="${escapeHtml(it.name || '')}" placeholder="Empty..."
+                        onchange="getActiveTraveler().equipment['${slot.key}'].name=this.value; saveVault(true); renderWorkspace();"
+                        class="octo-input flex-1 font-semibold" />
+                    </div>
+                    <div class="grid grid-cols-4 sm:grid-cols-8 gap-1 text-center font-mono">
+                      ${['patk', 'eatk', 'pdef', 'edef', 'acc', 'eva', 'spd', 'crit'].map(k => `
+                        <div>
+                          <label class="block text-[8.5px] text-slate-400 uppercase">${k}</label>
+                          <input type="number" value="${it[k] || 0}" onchange="getActiveTraveler().equipment['${slot.key}']['${k}']=parseInt(this.value,10)||0; saveVault(true); renderWorkspace();"
+                            class="octo-input w-full text-center py-0.5 text-[10.5px]" />
+                        </div>
+                      `).join('')}
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+
+            <div class="xl:col-span-5 octo-panel rounded-2xl p-4 space-y-3">
+              <div class="font-octo text-sm font-bold text-sky-200 border-b border-slate-800 pb-2">🎒 Personal Bag (${(c.inventory || []).length})</div>
+              <div class="grid grid-cols-12 gap-1.5">
+                <input id="pc-bag-name" type="text" placeholder="Item..." class="octo-input col-span-5" />
+                <input id="pc-bag-qty" type="number" min="1" value="1" class="octo-input col-span-2 text-center font-mono" />
+                <input id="pc-bag-notes" type="text" placeholder="Effect..." class="octo-input col-span-3" />
+                <button type="button" onclick="addBagItem()" class="col-span-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold">+ Add</button>
+              </div>
+              <div class="space-y-1.5 max-h-[55vh] overflow-y-auto">
+                ${(c.inventory || []).map(it => `
+                  <div class="octo-card rounded-lg p-2.5 flex items-center justify-between gap-2">
+                    <div>
+                      <strong class="text-white">${escapeHtml(it.name)}</strong> <span class="font-mono text-amber-300">×${it.qty}</span>
+                      ${it.notes ? `<div class="text-[10.5px] text-slate-400">${escapeHtml(it.notes)}</div>` : ''}
+                    </div>
+                    <div class="flex items-center gap-1">
+                      <button type="button" onclick="adjustBagQty('${escapeJsArg(it.id)}',-1)" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-rose-700 text-white font-bold">-1</button>
+                      <button type="button" onclick="adjustBagQty('${escapeJsArg(it.id)}',1)" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-emerald-700 text-white font-bold">+1</button>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          </div>
+        `;
+      } else {
+        subViewHTML = `
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div class="octo-panel rounded-2xl p-4 space-y-2.5">
+              <div class="font-octo text-sm font-bold text-amber-200 border-b border-slate-800 pb-2">📜 Traveler Backstory</div>
+              ${[
+                { k: 'origin', label: 'Origin' },
+                { k: 'homeland', label: 'Homeland' },
+                { k: 'experience', label: 'Experience' },
+                { k: 'rft', label: 'Reason for Travel (RfT)' }
+              ].map(f => `
+                <div>
+                  <label class="block text-[10px] font-bold text-slate-400 mb-0.5">${f.label}</label>
+                  <input type="text" value="${escapeHtml(c.characterStory?.[f.k] || '')}"
+                    onchange="getActiveTraveler().characterStory['${f.k}']=this.value; saveVault(true);"
+                    class="octo-input w-full" />
+                </div>
+              `).join('')}
+            </div>
+
+            <div class="octo-panel rounded-2xl p-4 space-y-2.5">
+              <div class="font-octo text-sm font-bold text-sky-200 border-b border-slate-800 pb-2">📝 Personal Session Notes (Private to You)</div>
+              <textarea rows="14" oninput="getActiveTraveler().sessionNotes=this.value; saveVault(false);"
+                placeholder="Jot down clues, NPC names, quests, and battle reminders for this campaign..."
+                class="octo-input w-full leading-relaxed">${escapeHtml(c.sessionNotes || '')}</textarea>
+            </div>
+          </div>
+        `;
+      }
+
+      ws.innerHTML = `
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 text-xs items-start">
+          <!-- Left 3 Cols: Multi-Campaign Character Vault & DM Slot Claim -->
+          <div class="lg:col-span-3 space-y-4">
+            <div class="octo-panel rounded-2xl p-4 space-y-3">
+              <div class="flex items-center justify-between border-b border-slate-800 pb-2">
+                <h2 class="font-octo text-sm font-extrabold text-sky-200">🧳 My Traveler Vault (${vault.travelers.length})</h2>
+                <button type="button" onclick="createNewVaultCharacter()" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold">+ New</button>
+              </div>
+              <div class="space-y-1.5">
+                ${vault.travelers.map(t => {
+                  const active = t.id === c.id;
+                  return `
+                    <div onclick="vault.activeId='${escapeJsArg(t.id)}'; saveVault(false); renderWorkspace();"
+                      class="cursor-pointer rounded-xl p-2.5 border transition flex items-center justify-between gap-2 ${
+                        active ? 'bg-sky-500/15 border-sky-400 text-white' : 'bg-slate-950/80 border-slate-800 text-slate-300 hover:border-slate-600'
+                      }">
+                      <div class="min-w-0">
+                        <strong class="block truncate">${escapeHtml(t.name)}</strong>
+                        <div class="text-[10px] text-amber-300 truncate">${escapeHtml(t.job)} Lv.${t.jobLevel} • ${escapeHtml(t.campaignTag || 'Campaign')}</div>
+                      </div>
+                      ${vault.travelers.length > 1 ? `<button type="button" onclick="event.stopPropagation(); deleteVaultCharacter('${escapeJsArg(t.id)}')" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-rose-700 text-slate-400">✕</button>` : ''}
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+              <div>
+                <label class="block text-[10px] font-bold text-slate-400 mb-0.5">Campaign Label (for this sheet)</label>
+                <input type="text" value="${escapeHtml(c.campaignTag || '')}" onchange="getActiveTraveler().campaignTag=this.value; saveVault(false); renderWorkspace();"
+                  class="octo-input w-full text-[11px]" />
+              </div>
+            </div>
+
+            <!-- DM Campaign Link Box -->
+            <div class="octo-panel rounded-2xl p-4 space-y-2.5 border border-indigo-500/40">
+              <div class="font-octo text-sm font-extrabold text-indigo-300">🔗 Link to DM Campaign</div>
+              ${c.linkedChroniclerId ? `
+                <div class="bg-emerald-950/60 border border-emerald-500/40 rounded-xl p-2.5 space-y-1.5">
+                  <div class="text-emerald-200 font-bold">🟢 Synced with DM: ${escapeHtml(c.name)}</div>
+                  <div class="text-[10.5px] text-slate-300">Only your character syncs with room <code class="text-amber-300">${escapeHtml(roomCode)}</code>.</div>
+                  <button type="button" onclick="unlinkDmCharacterSlot()" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-rose-700 text-slate-200 font-bold text-[11px]">Unlink Slot</button>
+                </div>
+              ` : `
+                <p class="text-[11px] text-slate-400">Select your Traveler slot from room <code class="text-amber-300">${escapeHtml(roomCode)}</code> to sync two-way with your DM:</p>
+                ${dmRosterChoices.length === 0
+                  ? `<button type="button" onclick="requestRosterFromDM()" class="w-full py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold">🔄 Fetch Party Roster from DM</button>`
+                  : `<div class="space-y-1.5">
+                      ${dmRosterChoices.map(r => `
+                        <button type="button" onclick="claimDmCharacterSlot('${escapeJsArg(r.id)}')"
+                          class="w-full text-left px-3 py-2 rounded-lg bg-slate-900 hover:bg-indigo-600 border border-slate-700 text-white font-bold transition flex items-center justify-between">
+                          <span>🛡️ ${escapeHtml(r.name)}</span>
+                          <span class="text-[10px] text-amber-300">${escapeHtml(r.job)} Lv.${r.jobLevel}</span>
+                        </button>
+                      `).join('')}
+                    </div>`}
+              `}
+            </div>
+
+            <!-- Live Battle HUD (if in combat) -->
+            ${liveCombatHud ? `
+              <div class="octo-panel rounded-2xl p-4 space-y-2 border border-rose-500/45">
+                <div class="flex items-center justify-between">
+                  <span class="font-octo text-sm font-extrabold text-rose-300">⚔️ Live Battle HUD</span>
+                  <span class="font-mono text-[10px] text-amber-300">ROUND ${liveCombatHud.round}</span>
+                </div>
+                <div class="grid grid-cols-3 gap-1.5 text-center font-mono">
+                  <div class="bg-emerald-950/70 rounded-lg p-1.5"><span class="block text-[9px] text-emerald-300">HP</span><strong>${liveCombatHud.hp}/${liveCombatHud.maxHp}</strong></div>
+                  <div class="bg-sky-950/70 rounded-lg p-1.5"><span class="block text-[9px] text-sky-300">SP</span><strong>${liveCombatHud.sp}/${liveCombatHud.maxSp}</strong></div>
+                  <div class="bg-amber-950/70 rounded-lg p-1.5"><span class="block text-[9px] text-amber-300">BP</span><strong>${liveCombatHud.bp}/${liveCombatHud.maxBp}</strong></div>
+                </div>
+              </div>
+            ` : ''}
+          </div>
+
+          <!-- Right 9 Cols: Active Traveler Sheet -->
+          <div class="lg:col-span-9 space-y-4">
+            <div class="octo-panel rounded-xl p-2 flex flex-wrap gap-1.5">
+              ${[
+                { id: 'sheet',  label: '🛡️ Stats & EXP' },
+                { id: 'skills', label: '✨ Skills & Support' },
+                { id: 'gear',   label: '⚔️ Gear & Bag' },
+                { id: 'notes',  label: '📝 Story & Notes' }
+              ].map(t => `
+                <button type="button" onclick="activeSubTab='${t.id}'; renderWorkspace();"
+                  class="px-3.5 py-1.5 rounded-lg font-extrabold transition ${activeSubTab === t.id ? 'bg-sky-500 text-slate-950 shadow' : 'bg-slate-800 hover:bg-slate-700 text-slate-200'}">
+                  ${t.label}
+                </button>
+              `).join('')}
+            </div>
+            ${subViewHTML}
+          </div>
+        </div>
+      `;
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function escapeJsArg(str) {
+      return String(str ?? '')
+        .replace(/\\/g, '\\\\')
+        .replace(/'/g, "\\'")
+        .replace(/"/g, '&quot;')
+        .replace(/\r?\n/g, ' ');
+    }
+
+    let toastTimer = null;
+    function showToast(msg, tone = 'info') {
+      const el = document.getElementById('toast-banner');
+      if (!el) return;
+      const styles = {
+        info: 'bg-slate-900 border-sky-400 text-sky-200',
+        success: 'bg-emerald-950 border-emerald-400 text-emerald-200',
+        error: 'bg-rose-950 border-rose-400 text-rose-200'
+      };
+      el.className = 'fixed bottom-4 right-4 z-50 px-4 py-2.5 rounded-xl border text-xs font-bold shadow-2xl ' + (styles[tone] || styles.info);
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.add('hidden'), 3200);
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      connectPlayerRoom(roomCode);
+      renderWorkspace();
+    });
+  </script>
+</body>
+</html>

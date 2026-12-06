@@ -1,0 +1,2965 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Octopath TTRPG Battle Sheet</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" onerror="const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';document.head.appendChild(s);"></script>
+  <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #070b14;
+      color: #f1f5f9;
+    }
+    .font-cinzel { font-family: 'Cinzel', serif; }
+    .font-mono { font-family: 'JetBrains Mono', monospace; }
+    .gold-card {
+      background: linear-gradient(145deg, #111827 0%, #0b1120 100%);
+      border: 1px solid rgba(217, 119, 6, 0.35);
+      box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.55);
+    }
+    .battle-grid {
+      display: grid;
+      grid-template-columns: repeat(20, minmax(0, 1fr));
+      grid-template-rows: repeat(10, minmax(0, 1fr));
+    }
+    .grid-cell {
+      border: 1px solid rgba(148, 163, 184, 0.14);
+      position: relative;
+      transition: background-color 0.12s ease;
+    }
+    .grid-cell:hover {
+      background-color: rgba(245, 158, 11, 0.14);
+    }
+    .token-pill {
+      transition: transform 0.12s ease, box-shadow 0.12s ease;
+    }
+    .token-pill:hover {
+      transform: scale(1.12);
+      z-index: 30;
+    }
+    ::-webkit-scrollbar { width: 7px; height: 7px; }
+    ::-webkit-scrollbar-track { background: #070b14; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #d97706; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Top Navigation Header -->
+  <header class="bg-slate-950 border-b border-amber-500/35 px-3 py-2.5 sticky top-0 z-40 shadow-xl">
+    <div class="max-w-[1920px] mx-auto flex flex-wrap items-center justify-between gap-2">
+      <!-- Title & Round Counter -->
+      <div class="flex items-center gap-2.5">
+        <a id="hub-back-link" href="index.html"
+          class="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-amber-300 text-xs font-extrabold transition">
+          🏰 Hub
+        </a>
+        <div class="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-400/50 flex items-center justify-center text-amber-300">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M14.5 17.5L3 6V3h3l11.5 11.5M13 19l6-6M16 16l4 4M19 21l2-2"/>
+          </svg>
+        </div>
+        <div>
+          <h1 class="font-cinzel text-base sm:text-lg font-extrabold tracking-wide text-amber-200 leading-tight">
+            OCTOPATH TTRPG BATTLE SHEET
+          </h1>
+          <div class="flex items-center gap-2 text-[11px] text-slate-400">
+            <span id="round-badge" class="font-mono font-bold text-amber-300">ROUND 1</span>
+            <span>•</span>
+            <span id="mode-status-text">DM Mode (Full Control)</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Mode Switcher & Action Buttons -->
+      <div class="flex flex-wrap items-center gap-1.5">
+        <div class="flex items-center bg-slate-900 p-0.5 rounded-xl border border-slate-800 text-xs">
+          <button id="btn-mode-dm" type="button" onclick="setAppMode('dm')"
+            class="px-2.5 py-1 rounded-lg font-extrabold bg-amber-500 text-slate-950 shadow transition">
+            🛡️ DM Mode
+          </button>
+          <button id="btn-mode-play" type="button" onclick="setAppMode('play')"
+            class="px-2.5 py-1 rounded-lg font-bold text-slate-300 hover:text-white transition">
+            🎮 Play Mode
+          </button>
+        </div>
+
+        <button id="btn-next-round" type="button" onclick="advanceCombatRound()"
+          class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold shadow transition">
+          ⚡ +1 BP All &amp; Next Round
+        </button>
+
+        <button id="btn-room-modal" type="button" onclick="openRoomSyncModal()"
+          class="px-2.5 py-1.5 rounded-xl bg-indigo-700 hover:bg-indigo-600 border border-indigo-400/50 text-white text-xs font-extrabold shadow transition">
+          <span id="room-sync-badge">📡 Room Sync</span>
+        </button>
+
+        <button id="btn-maps-modal" type="button" onclick="openBattleMapsModal()"
+          class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-amber-200 text-xs font-bold transition">
+          🗺️ Maps
+        </button>
+
+        <button id="btn-jobs-modal" type="button" onclick="openJobLibraryModal()"
+          class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-sky-200 text-xs font-bold transition">
+          📚 Jobs
+        </button>
+
+        <label id="btn-import-sheet" class="cursor-pointer px-2.5 py-1.5 rounded-xl bg-sky-700 hover:bg-sky-600 text-white text-xs font-extrabold shadow transition">
+          <span>📂 + Sheet JSON</span>
+          <input type="file" accept=".json,application/json" multiple class="hidden" onchange="importSheetJSONToBattle(event)" />
+        </label>
+      </div>
+    </div>
+  </header>
+
+  <!-- Toast Banner -->
+  <div id="toast-banner" class="hidden fixed bottom-4 right-4 z-50 px-4 py-2.5 rounded-xl border text-xs font-bold shadow-2xl"></div>
+
+  <!-- Main 3-Column Battlefield Layout -->
+  <main class="flex-1 max-w-[1920px] w-full mx-auto p-3 flex flex-col gap-3">
+    <div class="grid grid-cols-1 xl:grid-cols-12 gap-3 items-start flex-1">
+
+      <!-- LEFT COLUMN (3 cols): Enemy Roster -->
+      <section class="xl:col-span-3 gold-card rounded-2xl p-3 flex flex-col gap-2.5 max-h-[74vh]">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-2">
+          <h2 class="font-cinzel text-sm font-extrabold text-rose-300">💀 Enemy Roster</h2>
+          <div class="flex items-center gap-1">
+            <button id="btn-team-status-enemy" type="button" onclick="openTeamStatusModal('enemy')"
+              title="Apply AoE Status Effect to All Living Enemies"
+              class="px-2 py-1 rounded-lg bg-purple-800 hover:bg-purple-700 text-purple-100 text-[11px] font-extrabold">
+              +✨ Team
+            </button>
+            <button id="btn-add-enemy" type="button" onclick="addNewEnemy()"
+              class="px-2.5 py-1 rounded-lg bg-rose-700 hover:bg-rose-600 text-white text-[11px] font-extrabold">
+              + Enemy
+            </button>
+          </div>
+        </div>
+        <div id="enemy-roster-list" class="space-y-2.5 overflow-y-auto pr-1 flex-1"></div>
+      </section>
+
+      <!-- CENTER COLUMN (6 cols): Clean 20x10 Tactical Battle Map -->
+      <section class="xl:col-span-6 gold-card rounded-2xl p-3 flex flex-col gap-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+          <div class="flex items-center gap-2">
+            <h2 class="font-cinzel text-sm font-extrabold text-amber-300">⚔️ Tactical Battle Map (20×10)</h2>
+            <span id="active-map-name-pill" class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10.5px] font-bold text-slate-300"></span>
+          </div>
+          <div id="dm-board-quick-tools" class="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <button id="btn-tool-move" type="button" onclick="setBoardTool('move')"
+              class="px-2 py-1 rounded-lg bg-amber-500 text-slate-950 font-extrabold">✋ Move</button>
+            <button id="btn-tool-obstacle" type="button" onclick="setBoardTool('obstacle')"
+              class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold">🪨 Obstacle</button>
+            <button id="btn-tool-chest" type="button" onclick="setBoardTool('chest')"
+              class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-200 font-bold">🧰 Chest</button>
+            <button type="button" onclick="clearAllTerrain()"
+              class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-rose-800 text-slate-300 font-bold">🧹 Clear</button>
+          </div>
+        </div>
+
+        <!-- 20x10 Grid Wrapper -->
+        <div id="tactical-grid-wrapper" class="relative w-full aspect-[2/1] rounded-xl overflow-hidden border border-slate-700 bg-slate-950 shadow-inner">
+          <div id="tactical-grid-bg" class="absolute inset-0 bg-cover bg-center opacity-55 pointer-events-none"></div>
+          <div id="tactical-battle-grid" class="battle-grid relative z-10 w-full h-full"></div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-slate-400">
+          <span>Drag any token to move • Click a token to open its Sheet • Chests toggle Open/Closed</span>
+          <span class="font-mono text-amber-300/90">💀 Grey Pill = Downed (0 HP) • 🔴 Critical (≤10%)</span>
+        </div>
+      </section>
+
+      <!-- RIGHT COLUMN (3 cols): Party Roster -->
+      <section class="xl:col-span-3 gold-card rounded-2xl p-3 flex flex-col gap-2.5 max-h-[74vh]">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-2">
+          <h2 class="font-cinzel text-sm font-extrabold text-sky-300">🛡️ Party Roster</h2>
+          <div class="flex items-center gap-1">
+            <button id="btn-team-status-ally" type="button" onclick="openTeamStatusModal('ally')"
+              title="Apply AoE Status Effect to All Living Allies"
+              class="px-2 py-1 rounded-lg bg-purple-800 hover:bg-purple-700 text-purple-100 text-[11px] font-extrabold">
+              +✨ Team
+            </button>
+            <button id="btn-add-ally" type="button" onclick="addNewAlly()"
+              class="px-2.5 py-1 rounded-lg bg-sky-700 hover:bg-sky-600 text-white text-[11px] font-extrabold">
+              + Traveler
+            </button>
+          </div>
+        </div>
+        <div id="party-roster-list" class="space-y-2.5 overflow-y-auto pr-1 flex-1"></div>
+      </section>
+    </div>
+
+    <!-- BOTTOM FULL-WIDTH BAR: Turn Order -->
+    <section class="gold-card rounded-2xl p-3 space-y-2">
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-1.5">
+        <div class="flex items-center gap-2">
+          <h2 class="font-cinzel text-sm font-extrabold text-amber-300">⚡ Turn Order</h2>
+          <span class="text-[11px] text-slate-400">Sorted by Effective SPD (+1d6 Roll) • ⚡ Swift Action = 1st • 🕸️ Trapped = Last</span>
+        </div>
+        <div id="turn-order-controls" class="flex items-center gap-1.5 text-xs">
+          <button type="button" onclick="rollInitiativeForAll()"
+            class="px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold shadow">
+            🎲 Roll +1d6 SPD
+          </button>
+          <button type="button" onclick="resetInitiativeRolls()"
+            class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold">
+            ↺ Reset
+          </button>
+        </div>
+      </div>
+      <div id="turn-order-strip" class="flex flex-wrap items-center gap-2"></div>
+    </section>
+  </main>
+
+  <!-- Universal Modal Backdrop -->
+  <div id="modal-backdrop" class="hidden fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-3 overflow-y-auto">
+    <div id="modal-content" class="w-full max-w-4xl bg-slate-950 text-slate-100 border-2 border-amber-500/50 rounded-2xl shadow-2xl p-4 sm:p-5 max-h-[92vh] overflow-y-auto"></div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // CONSTANTS & CATALOGS
+    // =========================================================================
+    const STATE_STORAGE_KEY = 'octopath_battle_sheet_state_v3';
+    const JOB_LIBRARY_STORAGE_KEY = 'octopath_ttrpg_job_library_v1';
+    const MAPS_LIBRARY_STORAGE_KEY = 'octopath_ttrpg_battle_maps_v1';
+
+    const WEAPON_ELEMENTS = [
+      { id: 'sword',     label: 'Sword',     svg: '<svg class="w-3.5 h-3.5 text-amber-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M14.5 17.5L3 6V3h3l11.5 11.5M13 19l6-6M16 16l4 4M19 21l2-2"/></svg>' },
+      { id: 'spear',     label: 'Spear',     svg: '<svg class="w-3.5 h-3.5 text-amber-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M2 22L20 4M15 4h5v5"/></svg>' },
+      { id: 'dagger',    label: 'Dagger',    svg: '<svg class="w-3.5 h-3.5 text-amber-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18 3l3 3-9 9-3-3 9-9zM6 15l3 3-4 4-2-2 3-5z"/></svg>' },
+      { id: 'axe',       label: 'Axe',       svg: '<svg class="w-3.5 h-3.5 text-amber-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M14 4l6 6-4 4-6-6 4-4zM3 21l11-11"/></svg>' },
+      { id: 'bow',       label: 'Bow',       svg: '<svg class="w-3.5 h-3.5 text-amber-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 20C4 10 10 4 20 4M4 20L20 4M15 4h5v5"/></svg>' },
+      { id: 'staff',     label: 'Staff',     svg: '<svg class="w-3.5 h-3.5 text-amber-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 20L18 6"/><circle cx="19" cy="5" r="2.5"/></svg>' },
+      { id: 'fan',       label: 'Fan',       svg: '<svg class="w-3.5 h-3.5 text-amber-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 19L4 9a11 11 0 0 1 16 0l-8 10z"/></svg>' },
+      { id: 'tome',      label: 'Tome',      svg: '<svg class="w-3.5 h-3.5 text-amber-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>' },
+      { id: 'fire',      label: 'Fire',      svg: '<svg class="w-3.5 h-3.5 text-orange-400" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2c1 4-2 6-2 9a4 4 0 0 0 8 0c0-2-1-4-3-6 3 1 5 4 5 8a8 8 0 1 1-16 0c0-4 3-8 8-11z"/></svg>' },
+      { id: 'ice',       label: 'Ice',       svg: '<svg class="w-3.5 h-3.5 text-cyan-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 2v20M2 12h20M4.9 4.9l14.2 14.2M19.1 4.9L4.9 19.1"/></svg>' },
+      { id: 'lightning', label: 'Lightning', svg: '<svg class="w-3.5 h-3.5 text-yellow-300" viewBox="0 0 24 24" fill="currentColor"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg>' },
+      { id: 'wind',      label: 'Wind',      svg: '<svg class="w-3.5 h-3.5 text-emerald-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M9.6 4.6A2 2 0 1 1 11 8H2m10.6 11.4A2 2 0 1 0 14 16H2m15.7-8.3A2.5 2.5 0 1 1 19.5 12H2"/></svg>' },
+      { id: 'light',     label: 'Light',     svg: '<svg class="w-3.5 h-3.5 text-amber-200" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/></svg>' },
+      { id: 'dark',      label: 'Dark',      svg: '<svg class="w-3.5 h-3.5 text-purple-400" viewBox="0 0 24 24" fill="currentColor"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>' }
+    ];
+
+    const ALLY_EQUIP_SLOTS = [
+      { key: 'weapon1', label: 'Weapon 1', isWeapon: true },
+      { key: 'weapon2', label: 'Weapon 2', isWeapon: true },
+      { key: 'weapon3', label: 'Weapon 3', isWeapon: true },
+      { key: 'weapon4', label: 'Weapon 4', isWeapon: true },
+      { key: 'shield', label: 'Shield', isWeapon: false },
+      { key: 'head', label: 'Head', isWeapon: false },
+      { key: 'body', label: 'Body', isWeapon: false },
+      { key: 'accessory1', label: 'Accessory 1', isWeapon: false },
+      { key: 'accessory2', label: 'Accessory 2', isWeapon: false },
+      { key: 'other', label: 'Other', isWeapon: false }
+    ];
+
+    const TOKEN_ICONS = [
+      { id: 'helm', label: 'Knight Helm', svg: '<path d="M12 3c-4.5 0-8 3.2-8 7.5V17l4 3h8l4-3v-6.5C20 6.2 16.5 3 12 3zm-4 8h3v3H8v-3zm5 0h3v3h-3v-3z"/>' },
+      { id: 'swords', label: 'Crossed Swords', svg: '<path d="M5 4l14 14M19 4L5 18M4 15l4 4M16 19l4-4" stroke="currentColor" stroke-width="2.4" fill="none"/>' },
+      { id: 'shield', label: 'Crest Shield', svg: '<path d="M12 2L4 5v6.1c0 5 3.4 9.7 8 10.9 4.6-1.2 8-5.9 8-10.9V5l-8-3z"/>' },
+      { id: 'staff', label: 'Arcane Staff', svg: '<path d="M5 19L16 8" stroke="currentColor" stroke-width="2.4" fill="none"/><circle cx="18" cy="6" r="3.2"/>' },
+      { id: 'bow', label: 'Ranger Bow', svg: '<path d="M5 19C5 10 10 5 19 5M5 19L19 5M14 5h5v5" stroke="currentColor" stroke-width="2.2" fill="none"/>' },
+      { id: 'daggers', label: 'Twin Daggers', svg: '<path d="M7 3l4 4-5 5-4-4 5-5zm10 0l4 4-5 5-4-4 5-5zM6 15l6 6 6-6"/>' },
+      { id: 'herb', label: 'Apothecary', svg: '<path d="M19 4C11 4 5 10 5 18c8 0 14-6 14-14zM5 19l6-6" stroke="currentColor" stroke-width="2" fill="none"/>' },
+      { id: 'crown', label: 'Crown', svg: '<path d="M3 18h18l-1.5-10-4.5 4-3-6-3 6-4.5-4L3 18z"/>' },
+      { id: 'skull', label: 'Dread Skull', svg: '<path d="M12 3a7 7 0 0 0-7 7c0 2.6 1.4 4.8 3.5 6v3h7v-3c2.1-1.2 3.5-3.4 3.5-6a7 7 0 0 0-7-7zm-2.5 8a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z"/>' },
+      { id: 'beast', label: 'Dire Fang', svg: '<path d="M4 7l4 4 4-5 4 5 4-4-2 11H6L4 7z"/>' },
+      { id: 'wraith', label: 'Wraith', svg: '<path d="M12 3c-4.4 0-8 3.6-8 8v9l2.7-2 2.6 2 2.7-2 2.7 2 2.6-2 2.7 2v-9c0-4.4-3.6-8-8-8z"/>' },
+      { id: 'flame', label: 'Flame', svg: '<path d="M12 2c1 4-2 6-2 9a4 4 0 0 0 8 0c0-2-1-4-3-6 3 1 5 4 5 8a8 8 0 1 1-16 0c0-4 3-8 8-11z"/>' }
+    ];
+
+    const BASE_JOBS = {
+      none:       { id: 'none',       label: 'None',       hpPerLv: 0, spPerLv: 0, weapons: [] },
+      warrior:    { id: 'warrior',    label: 'Warrior',    hpPerLv: 8, spPerLv: 6, weapons: ['sword', 'spear'] },
+      dancer:     { id: 'dancer',     label: 'Dancer',     hpPerLv: 6, spPerLv: 9, weapons: ['dagger', 'fan'] },
+      apothecary: { id: 'apothecary', label: 'Apothecary', hpPerLv: 8, spPerLv: 7, weapons: ['axe', 'tome'] },
+      thief:      { id: 'thief',      label: 'Thief',      hpPerLv: 6, spPerLv: 6, weapons: ['sword', 'dagger'] },
+      hunter:     { id: 'hunter',     label: 'Hunter',     hpPerLv: 7, spPerLv: 6, weapons: ['axe', 'bow'] },
+      cleric:     { id: 'cleric',     label: 'Cleric',     hpPerLv: 6, spPerLv: 8, weapons: ['staff', 'fan'] },
+      scholar:    { id: 'scholar',    label: 'Scholar',    hpPerLv: 6, spPerLv: 9, weapons: ['staff', 'tome'] },
+      merchant:   { id: 'merchant',   label: 'Merchant',   hpPerLv: 7, spPerLv: 7, weapons: ['spear', 'bow'] }
+    };
+
+    // Exact 5-Level Status Effect Catalog
+    const STATUS_CATALOG = [
+      // Buffs (+2 / +5 / +7 / +10 / +15 and +1 / +2 / +3 / +5 / +8)
+      { id: 'patk_up',        label: 'P.ATK Up',              cat: 'buff',    icon: '⚔️▲', stat: 'pAtk', sign:  1, values: [2, 5, 7, 10, 15], color: 'bg-emerald-950 border-emerald-400 text-emerald-200', desc: 'Increases P.ATK by +2 / +5 / +7 / +10 / +15.' },
+      { id: 'pdef_up',        label: 'P.DEF Up',              cat: 'buff',    icon: '🛡️▲', stat: 'pDef', sign:  1, values: [2, 5, 7, 10, 15], color: 'bg-emerald-950 border-emerald-400 text-emerald-200', desc: 'Increases P.DEF by +2 / +5 / +7 / +10 / +15.' },
+      { id: 'eatk_up',        label: 'E.ATK Up',              cat: 'buff',    icon: '✨▲', stat: 'eAtk', sign:  1, values: [2, 5, 7, 10, 15], color: 'bg-emerald-950 border-emerald-400 text-emerald-200', desc: 'Increases E.ATK by +2 / +5 / +7 / +10 / +15.' },
+      { id: 'edef_up',        label: 'E.DEF Up',              cat: 'buff',    icon: '🔮▲', stat: 'eDef', sign:  1, values: [2, 5, 7, 10, 15], color: 'bg-emerald-950 border-emerald-400 text-emerald-200', desc: 'Increases E.DEF by +2 / +5 / +7 / +10 / +15.' },
+      { id: 'spd_up',         label: 'SPD Up',                cat: 'buff',    icon: '💨▲', stat: 'spd',  sign:  1, values: [2, 5, 7, 10, 15], color: 'bg-emerald-950 border-emerald-400 text-emerald-200', desc: 'Increases SPD by +2 / +5 / +7 / +10 / +15.' },
+      { id: 'acc_up',         label: 'ACC Up',                cat: 'buff',    icon: '🎯▲', stat: 'acc',  sign:  1, values: [1, 2, 3, 5, 8],   color: 'bg-emerald-950 border-emerald-400 text-emerald-200', desc: 'Increases ACC by +1 / +2 / +3 / +5 / +8.' },
+      { id: 'eva_up',         label: 'EVA Up',                cat: 'buff',    icon: '🍃▲', stat: 'eva',  sign:  1, values: [1, 2, 3, 5, 8],   color: 'bg-emerald-950 border-emerald-400 text-emerald-200', desc: 'Increases EVA by +1 / +2 / +3 / +5 / +8.' },
+      { id: 'crt_up',         label: 'CRT Up',                cat: 'buff',    icon: '💥▲', stat: 'crt',  sign:  1, values: [1, 2, 3, 5, 8],   color: 'bg-emerald-950 border-emerald-400 text-emerald-200', desc: 'Increases CRT by +1 / +2 / +3 / +5 / +8.' },
+
+      // Debuffs (-2 / -5 / -7 / -10 / -15 and -1 / -2 / -3 / -5 / -8)
+      { id: 'patk_down',      label: 'P.ATK Down',            cat: 'debuff',  icon: '⚔️▼', stat: 'pAtk', sign: -1, values: [2, 5, 7, 10, 15], color: 'bg-rose-950 border-rose-400 text-rose-200', desc: 'Decreases P.ATK by -2 / -5 / -7 / -10 / -15.' },
+      { id: 'pdef_down',      label: 'P.DEF Down',            cat: 'debuff',  icon: '🛡️▼', stat: 'pDef', sign: -1, values: [2, 5, 7, 10, 15], color: 'bg-rose-950 border-rose-400 text-rose-200', desc: 'Decreases P.DEF by -2 / -5 / -7 / -10 / -15.' },
+      { id: 'eatk_down',      label: 'E.ATK Down',            cat: 'debuff',  icon: '✨▼', stat: 'eAtk', sign: -1, values: [2, 5, 7, 10, 15], color: 'bg-rose-950 border-rose-400 text-rose-200', desc: 'Decreases E.ATK by -2 / -5 / -7 / -10 / -15.' },
+      { id: 'edef_down',      label: 'E.DEF Down',            cat: 'debuff',  icon: '🔮▼', stat: 'eDef', sign: -1, values: [2, 5, 7, 10, 15], color: 'bg-rose-950 border-rose-400 text-rose-200', desc: 'Decreases E.DEF by -2 / -5 / -7 / -10 / -15.' },
+      { id: 'spd_down',       label: 'SPD Down',              cat: 'debuff',  icon: '💨▼', stat: 'spd',  sign: -1, values: [2, 5, 7, 10, 15], color: 'bg-rose-950 border-rose-400 text-rose-200', desc: 'Decreases SPD by -2 / -5 / -7 / -10 / -15.' },
+      { id: 'acc_down',       label: 'ACC Down',              cat: 'debuff',  icon: '🎯▼', stat: 'acc',  sign: -1, values: [1, 2, 3, 5, 8],   color: 'bg-rose-950 border-rose-400 text-rose-200', desc: 'Decreases ACC by -1 / -2 / -3 / -5 / -8.' },
+      { id: 'eva_down',       label: 'EVA Down',              cat: 'debuff',  icon: '🍃▼', stat: 'eva',  sign: -1, values: [1, 2, 3, 5, 8],   color: 'bg-rose-950 border-rose-400 text-rose-200', desc: 'Decreases EVA by -1 / -2 / -3 / -5 / -8.' },
+      { id: 'crt_down',       label: 'CRT Down',              cat: 'debuff',  icon: '💥▼', stat: 'crt',  sign: -1, values: [1, 2, 3, 5, 8],   color: 'bg-rose-950 border-rose-400 text-rose-200', desc: 'Decreases CRT by -1 / -2 / -3 / -5 / -8.' },
+
+      // Negative Ailments
+      { id: 'poison',         label: 'Poisoned',              cat: 'ailment', icon: '☠️',   dot: true, values: [2, 5, 10, 20, 40], color: 'bg-purple-950 border-purple-400 text-purple-200', desc: 'Takes 2 / 5 / 10 / 20 / 40 HP damage at Clean-Up.' },
+      { id: 'burn',           label: 'Burning',               cat: 'ailment', icon: '🔥',   dot: true, values: [2, 5, 10, 20, 40], color: 'bg-orange-950 border-orange-400 text-orange-200', desc: 'Takes 2 / 5 / 10 / 20 / 40 HP Fire damage at Clean-Up.' },
+      { id: 'bleed',          label: 'Bleeding',              cat: 'ailment', icon: '🩸',   dot: true, values: [2, 5, 10, 20, 40], color: 'bg-red-950 border-red-400 text-red-200', desc: 'Takes 2 / 5 / 10 / 20 / 40 HP Bleed damage at Clean-Up.' },
+      { id: 'paralyze',       label: 'Paralyzed',             cat: 'ailment', icon: '⚡',   color: 'bg-yellow-950 border-yellow-400 text-yellow-200', desc: '50% chance (1d6: 1–3) to lose turn at start of action.' },
+      { id: 'sleep',          label: 'Asleep',                cat: 'ailment', icon: '💤',   color: 'bg-indigo-950 border-indigo-400 text-indigo-200', desc: 'Cannot act until woken by damage or Clean-Up.' },
+      { id: 'blind',          label: 'Blinded',               cat: 'ailment', icon: '🕶️',  color: 'bg-slate-900 border-slate-400 text-slate-200', desc: 'Severe accuracy penalty on physical attacks.' },
+      { id: 'confused',       label: 'Confused',              cat: 'ailment', icon: '💫',   color: 'bg-fuchsia-950 border-fuchsia-400 text-fuchsia-200', desc: 'May attack random targets or lose control of action.' },
+      { id: 'trapped',        label: 'Trapped (Last)',        cat: 'ailment', icon: '🕸️',  turnOrder: 'last', color: 'bg-amber-950 border-amber-400 text-amber-200', desc: 'Acts LAST in Turn Order (e.g. Leghold Trap).' },
+      { id: 'terror',         label: 'Terror',                cat: 'ailment', icon: '😱',   blockBp: true, color: 'bg-violet-950 border-violet-400 text-violet-200', desc: 'The Afflicted cannot gain BP on a new turn, and cannot spend BP.' },
+      { id: 'wounded',        label: 'Wounded',               cat: 'ailment', icon: '🩹',   maxHpReductionPct: true, values: [10, 20, 30, 40, 50], color: 'bg-rose-950 border-rose-500 text-rose-200', desc: "The Afflicted's MaxHP is temporarily reduced by 10% per Level (10% / 20% / 30% / 40% / 50%)." },
+      { id: 'drained',        label: 'Drained',               cat: 'ailment', icon: '💧',   spDrain: true, values: [2, 5, 10, 20, 40], color: 'bg-blue-950 border-blue-400 text-blue-200', desc: 'The Afflicted loses 2 / 5 / 10 / 20 / 40 SP per turn.' },
+      { id: 'exhaustion',     label: 'Exhaustion',            cat: 'ailment', icon: '😮‍💨', spCostIncreasePct: true, values: [30, 50, 100, 150, 200], color: 'bg-amber-950 border-orange-500 text-orange-200', desc: "The Afflicted's Skills cost 30% / 50% / 100% / 150% / 200% more SP to use (rounded down)." },
+      { id: 'silenced',       label: 'Silenced',              cat: 'ailment', icon: '🤐',   color: 'bg-slate-900 border-violet-400 text-violet-200', desc: 'The Afflicted cannot use skills that cost SP to use. There are some Exceptions (ask the DM for clarifications).' },
+      { id: 'blighted',       label: 'Blighted',              cat: 'ailment', icon: '☣️',   color: 'bg-lime-950 border-lime-500 text-lime-200', desc: 'Healing (HP and SP) is halved, rounded down. Cannot be granted Positive Status Effects.' },
+      { id: 'doom',           label: 'Doom',                  cat: 'ailment', icon: '⏳',   color: 'bg-purple-950 border-rose-500 text-rose-200', desc: 'Does nothing until it expires, triggering a boss-specific effect. Removed (including negative effect) when the enemy caster is broken. Cannot be rehabilitated.' },
+      { id: 'charmed',        label: 'Charmed',               cat: 'ailment', icon: '💘',   color: 'bg-pink-950 border-pink-400 text-pink-200', desc: 'Cannot target the Caster with Hostile Actions. If attempting to heal an Ally, roll 1d4: on a 1, cast/use the heal on the Caster instead.' },
+      { id: 'freezing',       label: 'Freezing',              cat: 'ailment', icon: '❄️',   halveSpdEva: true, color: 'bg-cyan-950 border-cyan-300 text-cyan-200', desc: 'Speed and Evasion are halved. Grants Resistance to Fire. Removed once hit with a Fire Attack, or by turns as usual.' },
+      { id: 'exposed',        label: 'Exposed',               cat: 'ailment', icon: '🎯',   color: 'bg-orange-950 border-amber-400 text-amber-200', desc: 'Takes +1 Shield Damage when hit with a weakness. If the Afflicted has no shields (e.g. Allies), attacks against them gain +1 CRT instead.' },
+      { id: 'berserk',        label: 'Berserk',               cat: 'ailment', icon: '💢🔥', flatCrtDelta: -3, color: 'bg-red-950 border-red-400 text-red-200', desc: 'Cannot use SP-costing Skills, Defend, or use Items. Adds +1d6 to any roll they make, but suffers -3 CRT.' },
+
+      // Special & Recovery Statuses
+      { id: 'swift',          label: 'Swift Action (First)',  cat: 'special', positive: true, icon: '⚡⏩', turnOrder: 'first', color: 'bg-cyan-950 border-cyan-400 text-cyan-200', desc: 'Acts FIRST in Turn Order next round.' },
+      { id: 'parry',          label: 'Parry',                 cat: 'special', positive: true, icon: '🤺',   stackable: true, color: 'bg-amber-950 border-amber-300 text-amber-200', desc: 'Reflects Blocked Damage to the Attacker. (Uses Stacks)' },
+      { id: 'phantom',        label: 'Phantom',               cat: 'special', positive: true, icon: '💨',   stackable: true, noAutoStack: true, color: 'bg-teal-950 border-teal-300 text-teal-200', desc: 'Cannot be hit by the next Physical Attack. Cannot stack higher than 1 by default (use + if an effect grants extra stacks).' },
+      { id: 'veiled',         label: 'Veiled',                cat: 'special', positive: true, icon: '🪞',   stackable: true, noAutoStack: true, color: 'bg-sky-950 border-sky-400 text-sky-200', desc: 'Reflects the next Elemental attack back at the caster. Cannot stack higher than 1 by default (use + if an effect grants extra stacks).' },
+      { id: 'ward',           label: 'Ward',                  cat: 'special', positive: true, icon: '🔰',   stackable: true, noAutoStack: true, maxStacks: 1, values: [5, 10, 20, 40, 80], color: 'bg-indigo-950 border-sky-400 text-sky-200', desc: 'Reduces damage taken from an Attack by 5 / 10 / 20 / 40 / 80 (Lv.1–5). Does not stack higher than 1.' },
+      { id: 'invigorated',    label: 'Invigorated',           cat: 'special', positive: true, icon: '🌟',   extraBp: true, color: 'bg-amber-950 border-yellow-300 text-yellow-200', desc: 'The Afflicted gains an additional +1 BP on round starts.' },
+      { id: 'encore',         label: 'Encore',                cat: 'special', positive: true, icon: '🕊️',   stackable: true, color: 'bg-emerald-950 border-amber-300 text-amber-100', desc: 'The Afflicted Self-Revives with 25% HP (rounded up) when reduced to 0 HP. Uses Stacks.' },
+      { id: 'shield_lock',    label: 'Shield Lock',           cat: 'special', icon: '🔒',   defaultIndefinite: true, color: 'bg-slate-900 border-amber-400 text-amber-200', desc: 'Locks one or more active weaknesses indefinitely. Shield Lock cycles or changes depending on the Enemy (DM decides how it works each battle).' },
+      { id: 'intercept_phys', label: 'Intercept (Physical)',  cat: 'special', positive: true, icon: '⚔️↩️', color: 'bg-orange-950 border-orange-400 text-orange-200', desc: 'The Target retaliates to Physical attacks.' },
+      { id: 'intercept_elem', label: 'Intercept (Elemental)', cat: 'special', positive: true, icon: '✨↩️', color: 'bg-cyan-950 border-cyan-400 text-cyan-200', desc: 'The Target retaliates to Elemental attacks.' },
+      { id: 'ench_fire',      label: 'Enchanted (Fire)',      cat: 'special', positive: true, icon: '🔥⚔️', color: 'bg-orange-950 border-orange-400 text-orange-200', desc: 'Physical Attacks of the Afflicted also deal 1d6 Fire Damage.' },
+      { id: 'ench_ice',       label: 'Enchanted (Ice)',       cat: 'special', positive: true, icon: '❄️⚔️', color: 'bg-cyan-950 border-cyan-300 text-cyan-200', desc: 'Physical Attacks of the Afflicted also deal 1d6 Ice Damage.' },
+      { id: 'ench_lightning', label: 'Enchanted (Lightning)', cat: 'special', positive: true, icon: '⚡⚔️', color: 'bg-yellow-950 border-yellow-300 text-yellow-200', desc: 'Physical Attacks of the Afflicted also deal 1d6 Lightning Damage.' },
+      { id: 'ench_wind',      label: 'Enchanted (Wind)',      cat: 'special', positive: true, icon: '🍃⚔️', color: 'bg-emerald-950 border-emerald-300 text-emerald-200', desc: 'Physical Attacks of the Afflicted also deal 1d6 Wind Damage.' },
+      { id: 'ench_light',     label: 'Enchanted (Light)',     cat: 'special', positive: true, icon: '☀️⚔️', color: 'bg-amber-950 border-amber-200 text-amber-100', desc: 'Physical Attacks of the Afflicted also deal 1d6 Light Damage.' },
+      { id: 'ench_dark',      label: 'Enchanted (Dark)',      cat: 'special', positive: true, icon: '🌙⚔️', color: 'bg-purple-950 border-purple-400 text-purple-200', desc: 'Physical Attacks of the Afflicted also deal 1d6 Dark Damage.' },
+      { id: 'regen',          label: 'Vim & Vigor / Regen',   cat: 'special', positive: true, icon: '💚',   hpRegen: true, values: [2, 5, 10, 20, 40], color: 'bg-emerald-950 border-emerald-400 text-emerald-200', desc: 'Restores 2 / 5 / 10 / 20 / 40 HP per round.' },
+      { id: 'second_wind',    label: 'Second Wind (SP)',      cat: 'special', positive: true, icon: '💙',   spRegen: true, values: [2, 5, 7, 10, 15], color: 'bg-sky-950 border-sky-400 text-sky-200', desc: 'Restores 2 / 5 / 7 / 10 / 15 SP per round.' },
+      { id: 'provoked',       label: 'Provoked',              cat: 'special', icon: '💢',   color: 'bg-rose-950 border-rose-400 text-rose-200', desc: 'Forced to target the provoker with single-target attacks.' },
+      { id: 'rehab',          label: 'Rehabilitation',        cat: 'special', positive: true, icon: '🌿',   color: 'bg-emerald-950 border-emerald-400 text-emerald-200', desc: 'Immune to negative status ailments.' },
+      { id: 'concentration',  label: 'Concentration',         cat: 'special', positive: true, icon: '🔮',   stackable: true, color: 'bg-indigo-950 border-indigo-400 text-indigo-200', desc: 'The user may use a Concentration Stack to cast a more powerful version of a spell they know. (Uses Stacks)' },
+      { id: 'divine_conc',    label: 'Divine Concentration',  cat: 'special', positive: true, icon: '🌟',   stackable: true, color: 'bg-amber-950 border-amber-300 text-amber-200', desc: 'Upgrades the next spell to its Divine Concentration form. (Uses Stacks)' },
+      { id: 'skill_ext',      label: 'Skill Extension',       cat: 'special', positive: true, icon: '🎭',   color: 'bg-pink-950 border-pink-400 text-pink-200', desc: 'Single-target skills become AoE.' },
+      { id: 'charitable',     label: 'Charitable',            cat: 'special', positive: true, icon: '🧪',   color: 'bg-teal-950 border-teal-400 text-teal-200', desc: 'Items used apply to all allies.' },
+      { id: 'echo',           label: 'Echo',                  cat: 'special', positive: true, icon: '🔔',   color: 'bg-sky-950 border-sky-300 text-sky-200', desc: 'Skills trigger twice in a single action.' },
+      { id: 'lucky',          label: 'Lucky',                 cat: 'special', positive: true, icon: '🍀',   stackable: true, color: 'bg-lime-950 border-lime-400 text-lime-200', desc: 'Grants a lucky reroll / crit bonus stack. (Uses Stacks)' }
+    ];
+
+    const RESISTABLE_AILMENTS = [
+      { id: 'ail_poison',     label: 'Poison',     icon: '☠️' },
+      { id: 'ail_burn',       label: 'Burning',    icon: '🔥' },
+      { id: 'ail_bleed',      label: 'Bleeding',   icon: '🩸' },
+      { id: 'ail_paralyze',   label: 'Paralysis',  icon: '⚡' },
+      { id: 'ail_sleep',      label: 'Sleep',      icon: '💤' },
+      { id: 'ail_blind',      label: 'Blind',      icon: '🕶️' },
+      { id: 'ail_confused',   label: 'Confused',   icon: '💫' },
+      { id: 'ail_trapped',    label: 'Trapped',    icon: '🕸️' },
+      { id: 'ail_provoked',   label: 'Provoked',   icon: '💢' },
+      { id: 'ail_terror',     label: 'Terror',     icon: '😱' },
+      { id: 'ail_wounded',    label: 'Wounded',    icon: '🩹' },
+      { id: 'ail_drained',    label: 'Drained',    icon: '💧' },
+      { id: 'ail_exhaustion', label: 'Exhaustion', icon: '😮‍💨' },
+      { id: 'ail_silenced',   label: 'Silenced',   icon: '🤐' },
+      { id: 'ail_blighted',   label: 'Blighted',   icon: '☣️' },
+      { id: 'ail_doom',       label: 'Doom',       icon: '⏳' },
+      { id: 'ail_charmed',    label: 'Charmed',    icon: '💘' },
+      { id: 'ail_freezing',   label: 'Freezing',   icon: '❄️' },
+      { id: 'ail_exposed',    label: 'Exposed',    icon: '🎯' },
+      { id: 'ail_berserk',    label: 'Berserk',    icon: '💢🔥' }
+    ];
+
+    function getResistanceMeta(resId) {
+      const we = WEAPON_ELEMENTS.find(w => w.id === resId);
+      if (we) return { id: we.id, label: we.label, html: we.svg, isWeaponElem: true };
+      const ail = RESISTABLE_AILMENTS.find(a => a.id === resId);
+      if (ail) return { id: ail.id, label: ail.label, html: `<span class="text-[11px] leading-none">${ail.icon}</span>`, isWeaponElem: false };
+      return null;
+    }
+
+    // =========================================================================
+    // STATE INITIALIZATION & JOB LIBRARY
+    // =========================================================================
+    function createEmptyEquip() {
+      const eq = {};
+      ALLY_EQUIP_SLOTS.forEach(s => {
+        eq[s.key] = { name: '', pAtk: 0, eAtk: 0, pDef: 0, eDef: 0, acc: 0, eva: 0, spd: 0, crit: 0 };
+      });
+      return eq;
+    }
+
+    function createDefaultState() {
+      return {
+        round: 1,
+        mapName: 'Frostlands Pass',
+        gridBgImage: '',
+        terrain: [],
+        jobLibrary: {},
+        allies: [
+          {
+            id: 'ally_1',
+            name: 'Olberic',
+            job: 'warrior',
+            jobLevel: 2,
+            secondaryJob: 'none',
+            secondaryJobLevel: 1,
+            row: 'front',
+            color: '#f59e0b',
+            iconId: 'helm',
+            hp: 58,
+            maxHp: 58,
+            sp: 42,
+            maxSp: 42,
+            bp: 1,
+            maxBp: 5,
+            heldWeaponSlot: 'weapon1',
+            shields: 0,
+            maxShields: 0,
+            weaknesses: {},
+            resistances: {},
+            initRoll: 0,
+            x: 15,
+            y: 4,
+            leaves: 500,
+            exp: 0,
+            stats: { str: 12, dex: 10, int: 8, cha: 10, per: 10, lck: 9 },
+            equipment: {
+              ...createEmptyEquip(),
+              weapon1: { name: 'Broadblade', pAtk: 10, eAtk: 0, pDef: 0, eDef: 0, acc: 0, eva: 0, spd: 0, crit: 1 }
+            },
+            customSkills: [
+              { id: 'csk_1', name: 'Level Slash', spCost: 12, damageTypes: ['sword'], details: 'AoE (Same). Deal 2d6 + PhysATK Damage.' }
+            ],
+            unlockedSupportSkills: [],
+            equippedSupportSkillIds: [],
+            inventory: [{ id: 'inv_1', name: 'Healing Grape', qty: 2, notes: 'Restores 2d6 + 10 HP.' }],
+            statusEffects: []
+          }
+        ],
+        enemies: [
+          {
+            id: 'enemy_1',
+            name: 'Frostlands Brigand',
+            row: 'front',
+            color: '#e11d48',
+            iconId: 'skull',
+            customImage: '',
+            hp: 65,
+            maxHp: 65,
+            shields: 3,
+            maxShields: 3,
+            initRoll: 0,
+            x: 4,
+            y: 4,
+            leaves: 120,
+            weaknesses: { sword: true, bow: true, fire: true },
+            revealed: { sword: false, bow: false, fire: false },
+            resistances: {},
+            revealedResistances: {},
+            combatStats: { pAtk: 14, eAtk: 8, pDef: 13, pDefWeak: 6, eDef: 11, eDefWeak: 5, acc: 12, eva: 11, crt: 4, spd: 14 },
+            skills: [{ id: 'esk_1', name: 'Wild Cleave', damageTypes: ['axe'], details: '2d6 + 3 Physical Damage' }],
+            inventory: [],
+            statusEffects: []
+          }
+        ]
+      };
+    }
+
+    function normalizeBattleState(raw) {
+      const def = createDefaultState();
+      if (!raw || typeof raw !== 'object') return def;
+      const s = { ...def, ...raw };
+      if (!Array.isArray(s.allies)) s.allies = [];
+      if (!Array.isArray(s.enemies)) s.enemies = [];
+      if (!Array.isArray(s.terrain)) s.terrain = [];
+      if (!s.jobLibrary || typeof s.jobLibrary !== 'object') s.jobLibrary = {};
+
+      s.allies.forEach((a, idx) => {
+        if (!a.id) a.id = 'ally_' + idx + '_' + Date.now().toString(36);
+        if (!a.stats) a.stats = { str: 10, dex: 10, int: 10, cha: 10, per: 10, lck: 10 };
+        if (!a.equipment) a.equipment = createEmptyEquip();
+        if (!Array.isArray(a.customSkills)) a.customSkills = [];
+        if (!Array.isArray(a.inventory)) a.inventory = [];
+        if (!Array.isArray(a.statusEffects)) a.statusEffects = [];
+        if (!Array.isArray(a.unlockedSupportSkills)) a.unlockedSupportSkills = [];
+        if (!Array.isArray(a.equippedSupportSkillIds)) a.equippedSupportSkillIds = [];
+        if (!a.weaknesses || typeof a.weaknesses !== 'object') a.weaknesses = {};
+        if (!a.resistances || typeof a.resistances !== 'object') a.resistances = {};
+        if (typeof a.maxShields !== 'number') a.maxShields = 0;
+        if (typeof a.shields !== 'number') a.shields = a.maxShields;
+        if (typeof a.bp !== 'number') a.bp = 1;
+        if (typeof a.maxBp !== 'number') a.maxBp = 5;
+        if (typeof a.heldWeaponSlot !== 'string') a.heldWeaponSlot = '';
+        if (typeof a.x !== 'number') a.x = 15;
+        if (typeof a.y !== 'number') a.y = Math.min(9, idx * 2 + 1);
+      });
+
+      s.enemies.forEach((e, idx) => {
+        if (!e.id) e.id = 'enemy_' + idx + '_' + Date.now().toString(36);
+        if (!e.weaknesses || typeof e.weaknesses !== 'object') e.weaknesses = {};
+        if (!e.revealed || typeof e.revealed !== 'object') e.revealed = {};
+        if (!e.lockedWeaknesses || typeof e.lockedWeaknesses !== 'object') e.lockedWeaknesses = {};
+        if (!e.resistances || typeof e.resistances !== 'object') e.resistances = {};
+        if (!e.revealedResistances || typeof e.revealedResistances !== 'object') e.revealedResistances = {};
+        if (!e.combatStats || typeof e.combatStats !== 'object') {
+          e.combatStats = { pAtk: 13, eAtk: 10, pDef: 12, pDefWeak: 6, eDef: 11, eDefWeak: 5, acc: 12, eva: 11, crt: 4, spd: 13 };
+        }
+        if (!Array.isArray(e.skills)) e.skills = [];
+        if (!Array.isArray(e.inventory)) e.inventory = [];
+        if (!Array.isArray(e.statusEffects)) e.statusEffects = [];
+        if (typeof e.x !== 'number') e.x = 4;
+        if (typeof e.y !== 'number') e.y = Math.min(9, idx * 2 + 1);
+      });
+      return s;
+    }
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STATE_STORAGE_KEY);
+        return raw ? normalizeBattleState(JSON.parse(raw)) : createDefaultState();
+      } catch (e) {
+        return createDefaultState();
+      }
+    }
+
+    const _urlParams = new URLSearchParams(window.location.search);
+    const _suiteCfg = (() => { try { return JSON.parse(localStorage.getItem('octopath_suite_config_v1') || '{}'); } catch (e) { return {}; } })();
+    let state = loadState();
+    let appMode = _urlParams.get('mode') || _suiteCfg.mode || localStorage.getItem('octopath_battle_app_mode') || 'dm';
+    if (appMode !== 'dm' && appMode !== 'play') appMode = 'dm';
+    let activeBoardTool = 'move';
+    let activeSheetModal = null; // { kind: 'ally'|'enemy', id, tab }
+    let skillCastBpChoice = 0;
+
+    function getJobsMap() {
+      const merged = JSON.parse(JSON.stringify(BASE_JOBS));
+      const apply = (src) => {
+        if (!src || typeof src !== 'object') return;
+        const dict = (src.jobs && typeof src.jobs === 'object') ? src.jobs : src;
+        Object.entries(dict).forEach(([k, v]) => {
+          if (k === 'none' || !v || typeof v !== 'object') return;
+          const id = String(v.id || k).trim();
+          const low = id.toLowerCase();
+          const key = merged[low] ? low : id;
+          merged[key] = { ...(merged[key] || {}), ...v, id: key };
+        });
+      };
+      try {
+        const raw = localStorage.getItem(JOB_LIBRARY_STORAGE_KEY);
+        if (raw) apply(JSON.parse(raw));
+      } catch (e) {}
+      apply(state.jobLibrary);
+      return merged;
+    }
+
+    // =========================================================================
+    // STAT & STATUS CALCULATIONS
+    // =========================================================================
+    function getStatusEffectDelta(statusEffects) {
+      const delta = { pAtk: 0, pDef: 0, eAtk: 0, eDef: 0, acc: 0, eva: 0, crt: 0, spd: 0, turnOrder: null, halveSpdEva: false };
+      (statusEffects || []).forEach(se => {
+        const def = STATUS_CATALOG.find(c => c.id === se.id);
+        if (!def) return;
+        const lvIdx = Math.max(0, Math.min(4, (parseInt(se.level, 10) || 1) - 1));
+        if (def.stat && Array.isArray(def.values)) {
+          delta[def.stat] += (def.sign || 1) * (def.values[lvIdx] || 0);
+        }
+        if (typeof def.flatCrtDelta === 'number') {
+          delta.crt += def.flatCrtDelta;
+        }
+        if (def.halveSpdEva) {
+          delta.halveSpdEva = true;
+        }
+        if (def.turnOrder === 'first') delta.turnOrder = 'first';
+        else if (def.turnOrder === 'last' && delta.turnOrder !== 'first') delta.turnOrder = 'last';
+      });
+      return delta;
+    }
+
+    function calculateAllyBaseCombatStats(a) {
+      const jobsMap = getJobsMap();
+      const s = a.stats || { str: 10, dex: 10, int: 10, cha: 10, per: 10, lck: 10 };
+      const str = Number(s.str) || 0, dex = Number(s.dex) || 0, intel = Number(s.int) || 0;
+      const cha = Number(s.cha) || 0, per = Number(s.per) || 0, lck = Number(s.lck) || 0;
+
+      const eq = { pAtk: 0, eAtk: 0, pDef: 0, eDef: 0, acc: 0, eva: 0, spd: 0, crit: 0 };
+      ALLY_EQUIP_SLOTS.forEach(slot => {
+        const it = a.equipment?.[slot.key] || {};
+        if (!slot.isWeapon) {
+          eq.pAtk += Number(it.pAtk) || 0;
+          eq.eAtk += Number(it.eAtk) || 0;
+        }
+        eq.pDef += Number(it.pDef) || 0;
+        eq.eDef += Number(it.eDef) || 0;
+        eq.acc  += Number(it.acc)  || 0;
+        eq.eva  += Number(it.eva)  || 0;
+        eq.spd  += Number(it.spd)  || 0;
+        eq.crit += Number(it.crit) || 0;
+      });
+
+      const pj = jobsMap[String(a.job || 'warrior').toLowerCase()] || jobsMap[a.job] || BASE_JOBS.warrior;
+      const sj = (a.secondaryJob && a.secondaryJob !== 'none')
+        ? (jobsMap[String(a.secondaryJob).toLowerCase()] || jobsMap[a.secondaryJob] || BASE_JOBS.none)
+        : BASE_JOBS.none;
+      const pLv = Math.max(1, parseInt(a.jobLevel, 10) || 1);
+      const sLv = Math.max(1, parseInt(a.secondaryJobLevel, 10) || 1);
+      const hasSub = Boolean(a.secondaryJob && a.secondaryJob !== 'none' && sj.id !== 'none');
+      const jMod = (prop) => Math.floor((((Number(pj[prop]) || 0) * pLv) + (hasSub ? (Number(sj[prop]) || 0) * sLv : 0)) + 1e-9);
+
+      return {
+        maxHp: Math.max(1, 20 + cha + str + jMod('hpPerLv')),
+        maxSp: Math.max(0, 10 + intel + cha + jMod('spPerLv')),
+        pAtk: Math.floor((str + dex) / 2) + eq.pAtk + jMod('pAtkPerLv'),
+        pDef: Math.floor((str + lck) / 2) + eq.pDef + jMod('pDefPerLv'),
+        eAtk: Math.floor((intel + per) / 2) + eq.eAtk + jMod('eAtkPerLv'),
+        eDef: Math.floor((intel + lck) / 2) + eq.eDef + jMod('eDefPerLv'),
+        acc: per + eq.acc + jMod('accPerLv'),
+        eva: (dex + 5) + eq.eva + jMod('evaPerLv'),
+        crt: (lck - 5) + eq.crit + jMod('crtPerLv'),
+        spd: (dex + per) + eq.spd + jMod('spdPerLv')
+      };
+    }
+
+    function getEffectiveAllyStats(a) {
+      const base = calculateAllyBaseCombatStats(a);
+      const delta = getStatusEffectDelta(a.statusEffects);
+      const heldItem = a.heldWeaponSlot ? a.equipment?.[a.heldWeaponSlot] : null;
+      const heldPAtk = heldItem && String(heldItem.name || '').trim() ? (Number(heldItem.pAtk) || 0) : 0;
+      const heldEAtk = heldItem && String(heldItem.name || '').trim() ? (Number(heldItem.eAtk) || 0) : 0;
+      const totalDelta = { ...delta, pAtk: delta.pAtk + heldPAtk, eAtk: delta.eAtk + heldEAtk };
+      const rawEva = base.eva + totalDelta.eva;
+      const rawSpd = base.spd + totalDelta.spd;
+      const effEva = delta.halveSpdEva ? Math.floor(rawEva / 2) : rawEva;
+      const effSpd = delta.halveSpdEva ? Math.floor(rawSpd / 2) : rawSpd;
+      if (delta.halveSpdEva) {
+        totalDelta.eva = effEva - base.eva;
+        totalDelta.spd = effSpd - base.spd;
+      }
+      return {
+        base,
+        delta: totalDelta,
+        eff: {
+          pAtk: base.pAtk + totalDelta.pAtk,
+          pDef: base.pDef + totalDelta.pDef,
+          eAtk: base.eAtk + totalDelta.eAtk,
+          eDef: base.eDef + totalDelta.eDef,
+          acc:  base.acc  + totalDelta.acc,
+          eva:  effEva,
+          crt:  base.crt  + totalDelta.crt,
+          spd:  effSpd
+        }
+      };
+    }
+
+    function getEffectiveEnemyStats(e) {
+      const broken = e.maxShields > 0 && e.shields <= 0;
+      const cs = e.combatStats || { pAtk: 13, eAtk: 10, pDef: 12, pDefWeak: 6, eDef: 11, eDefWeak: 5, acc: 12, eva: 11, crt: 4, spd: 13 };
+      const base = {
+        pAtk: Number(cs.pAtk) || 0,
+        pDef: broken ? (Number(cs.pDefWeak) || 0) : (Number(cs.pDef) || 0),
+        eAtk: Number(cs.eAtk) || 0,
+        eDef: broken ? (Number(cs.eDefWeak) || 0) : (Number(cs.eDef) || 0),
+        acc:  Number(cs.acc)  || 0,
+        eva:  Number(cs.eva)  || 0,
+        crt:  Number(cs.crt)  || 0,
+        spd:  Number(cs.spd)  || 0
+      };
+      const delta = getStatusEffectDelta(e.statusEffects);
+      const rawEva = base.eva + delta.eva;
+      const rawSpd = base.spd + delta.spd;
+      const effEva = delta.halveSpdEva ? Math.floor(rawEva / 2) : rawEva;
+      const effSpd = delta.halveSpdEva ? Math.floor(rawSpd / 2) : rawSpd;
+      if (delta.halveSpdEva) {
+        delta.eva = effEva - base.eva;
+        delta.spd = effSpd - base.spd;
+      }
+      return {
+        base,
+        delta,
+        eff: {
+          pAtk: base.pAtk + delta.pAtk,
+          pDef: base.pDef + delta.pDef,
+          eAtk: base.eAtk + delta.eAtk,
+          eDef: base.eDef + delta.eDef,
+          acc:  base.acc  + delta.acc,
+          eva:  effEva,
+          crt:  base.crt  + delta.crt,
+          spd:  effSpd
+        }
+      };
+    }
+
+    function getEnemyHPNameClass(e) {
+      if (e.hp <= 0) return 'text-slate-500 line-through';
+      const effMax = getEffectiveMaxHp(e);
+      const pct = effMax > 0 ? (e.hp / effMax) : 1;
+      if (pct < 0.15) return 'text-rose-400';
+      if (pct < 0.50) return 'text-yellow-300';
+      return 'text-white';
+    }
+
+    function hasStatus(ent, statusId) {
+      return Boolean((ent?.statusEffects || []).some(s => s.id === statusId));
+    }
+
+    function getEffectiveMaxHp(ent) {
+      const baseMax = Math.max(1, Number(ent?.maxHp) || 1);
+      const wounded = (ent?.statusEffects || []).find(s => s.id === 'wounded');
+      if (!wounded) return baseMax;
+      const lv = Math.max(1, Math.min(5, parseInt(wounded.level, 10) || 1));
+      return Math.max(1, Math.floor(baseMax * (1 - 0.10 * lv)));
+    }
+
+    function getEffectiveSkillSpCost(ent, baseCost) {
+      const base = Math.max(0, parseInt(baseCost, 10) || 0);
+      if (base === 0) return 0;
+      const exh = (ent?.statusEffects || []).find(s => s.id === 'exhaustion');
+      if (!exh) return base;
+      const def = STATUS_CATALOG.find(c => c.id === 'exhaustion');
+      const lvIdx = Math.max(0, Math.min(4, (parseInt(exh.level, 10) || 1) - 1));
+      const pct = def?.values?.[lvIdx] || 0;
+      return Math.floor(base * (1 + pct / 100));
+    }
+
+    // =========================================================================
+    // RENDERING: TACTICAL 20x10 BATTLE MAP
+    // =========================================================================
+    function renderTacticalGrid() {
+      const gridEl = document.getElementById('tactical-battle-grid');
+      const bgEl = document.getElementById('tactical-grid-bg');
+      const mapPill = document.getElementById('active-map-name-pill');
+      if (!gridEl) return;
+      if (mapPill) mapPill.textContent = state.mapName || 'Default Arena';
+      if (bgEl) {
+        bgEl.style.backgroundImage = state.gridBgImage ? `url('${state.gridBgImage}')` : 'none';
+      }
+
+      const cellMap = {};
+      (state.terrain || []).forEach(t => { cellMap[`${t.x},${t.y}`] = { type: 'terrain', data: t }; });
+      (state.allies || []).forEach(a => {
+        const k = `${a.x},${a.y}`;
+        if (!cellMap[k]) cellMap[k] = { type: 'tokens', list: [] };
+        if (cellMap[k].type !== 'tokens') cellMap[k] = { type: 'tokens', list: [], terrain: cellMap[k].data };
+        cellMap[k].list.push({ kind: 'ally', data: a });
+      });
+      (state.enemies || []).forEach(e => {
+        const k = `${e.x},${e.y}`;
+        if (!cellMap[k]) cellMap[k] = { type: 'tokens', list: [] };
+        if (cellMap[k].type !== 'tokens') cellMap[k] = { type: 'tokens', list: [], terrain: cellMap[k].data };
+        cellMap[k].list.push({ kind: 'enemy', data: e });
+      });
+
+      let html = '';
+      for (let y = 0; y < 10; y++) {
+        for (let x = 0; x < 20; x++) {
+          const entry = cellMap[`${x},${y}`];
+          let inner = '';
+          const terr = entry?.type === 'terrain' ? entry.data : entry?.terrain;
+          if (terr) {
+            if (terr.kind === 'chest') {
+              inner += `<button type="button" onclick="event.stopPropagation(); toggleChestState(${x},${y})" title="Treasure Chest (${terr.opened ? 'Opened' : 'Closed'})"
+                class="w-full h-full flex items-center justify-center text-sm ${terr.opened ? 'opacity-50' : 'animate-pulse'}">${terr.opened ? '📭' : '🧰'}</button>`;
+            } else {
+              inner += `<div class="w-full h-full bg-slate-700/80 border border-slate-500/70 flex items-center justify-center text-[11px]" title="Obstacle">🪨</div>`;
+            }
+          }
+
+          if (entry?.type === 'tokens') {
+            inner += entry.list.map(tok => {
+              const c = tok.data;
+              const isDown = c.hp <= 0;
+              const isCrit = !isDown && c.maxHp > 0 && (c.hp / c.maxHp) <= 0.10;
+              const isBroken = !isDown && c.maxShields > 0 && c.shields <= 0;
+              const iconObj = TOKEN_ICONS.find(i => i.id === c.iconId) || TOKEN_ICONS[0];
+              const bgStyle = isDown ? '#475569' : (c.color || (tok.kind === 'ally' ? '#f59e0b' : '#e11d48'));
+              const borderClass = isDown
+                ? 'border-slate-400 grayscale opacity-80'
+                : (isCrit ? 'border-rose-400 ring-2 ring-rose-500 animate-pulse' : (isBroken ? 'border-amber-300 ring-2 ring-amber-400' : 'border-white'));
+
+              const avatarInner = (tok.kind === 'enemy' && c.customImage)
+                ? `<img src="${c.customImage}" class="w-full h-full object-cover rounded-full ${isDown ? 'grayscale' : ''}" />`
+                : `<svg class="w-3.5 h-3.5 text-white" viewBox="0 0 24 24" fill="currentColor">${iconObj.svg}</svg>`;
+
+              const badgeText = isDown ? '💀' : (isCrit ? '!' : (isBroken ? 'BRK' : ''));
+              const badgeColor = isDown ? 'bg-slate-800 text-slate-300' : (isCrit ? 'bg-rose-600 text-white' : 'bg-amber-400 text-slate-950');
+
+              return `
+                <div draggable="true"
+                  ondragstart="handleTokenDragStart(event, '${tok.kind}', '${c.id}')"
+                  onclick="event.stopPropagation(); openCombatantSheetModal('${tok.kind}', '${c.id}', '${tok.kind === 'ally' ? 'skills' : 'stats'}')"
+                  title="${escapeHtml(c.name)}${isDown ? ' (Downed)' : ''}"
+                  style="background:${bgStyle};"
+                  class="token-pill absolute inset-0.5 rounded-full border-2 ${borderClass} flex items-center justify-center cursor-grab active:cursor-grabbing shadow-lg">
+                  ${avatarInner}
+                  ${badgeText ? `<span class="absolute -top-1.5 -right-1.5 px-1 rounded-full text-[8px] font-extrabold ${badgeColor} shadow">${badgeText}</span>` : ''}
+                  <span class="absolute -bottom-2 left-1/2 -translate-x-1/2 px-1 rounded bg-slate-950/90 text-[8px] font-bold whitespace-nowrap pointer-events-none ${tok.kind === 'enemy' && appMode === 'play' ? getEnemyHPNameClass(c) : 'text-white'}">
+                    ${escapeHtml(String(c.name || '').slice(0, 8))}
+                  </span>
+                </div>
+              `;
+            }).join('');
+          }
+
+          html += `<div class="grid-cell" onclick="handleGridCellClick(${x},${y})" ondragover="event.preventDefault()" ondrop="handleGridCellDrop(event,${x},${y})">${inner}</div>`;
+        }
+      }
+      gridEl.innerHTML = html;
+    }
+
+    // =========================================================================
+    // RENDERING: ENEMY & PARTY ROSTERS
+    // =========================================================================
+    function renderStatusPillsHTML(ent, kind) {
+      const list = ent.statusEffects || [];
+      if (list.length === 0) return '';
+      return `<div class="flex flex-wrap gap-1 pt-1">
+        ${list.map((se, idx) => {
+          const def = STATUS_CATALOG.find(c => c.id === se.id) || { icon: '✨', label: se.id, color: 'bg-slate-800 border-slate-600 text-slate-200', desc: '' };
+          const isStack = Boolean(def.stackable);
+          const lvTxt = def.values ? ` Lv.${se.level || 1}` : '';
+          const stacks = Math.max(1, parseInt(se.stacks, 10) || 1);
+          const durTxt = isStack ? ` ×${stacks}` : (se.indefinite ? ' ∞' : ` (${se.turns || 1}t)`);
+          const canAddStack = isStack && (!def.maxStacks || stacks < def.maxStacks);
+          return `
+            <span title="${escapeHtml(def.label + lvTxt + ' — ' + (def.desc || ''))}"
+              class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[9.5px] font-bold ${def.color}">
+              <span>${def.icon} ${escapeHtml(def.label)}${lvTxt}${durTxt}</span>
+              ${isStack && appMode === 'dm' ? `
+                <button type="button" onclick="adjustStatusStacks('${kind}','${ent.id}',${idx},-1)" title="Remove 1 Stack"
+                  class="px-1 rounded bg-slate-950/70 hover:bg-rose-700 text-white font-mono leading-tight">-</button>
+                ${canAddStack ? `<button type="button" onclick="adjustStatusStacks('${kind}','${ent.id}',${idx},1)" title="Add 1 Stack"
+                  class="px-1 rounded bg-slate-950/70 hover:bg-emerald-700 text-white font-mono leading-tight">+</button>` : ''}
+              ` : ''}
+              ${appMode === 'dm' ? `<button type="button" onclick="removeStatusEffect('${kind}','${ent.id}',${idx})" title="Remove Status" class="ml-0.5 hover:text-white opacity-75 hover:opacity-100">✕</button>` : ''}
+            </span>
+          `;
+        }).join('')}
+      </div>`;
+    }
+
+    function renderPartyAndEnemies() {
+      const enemyEl = document.getElementById('enemy-roster-list');
+      const partyEl = document.getElementById('party-roster-list');
+      const jobsMap = getJobsMap();
+
+      // --- ENEMY ROSTER ---
+      if (enemyEl) {
+        if ((state.enemies || []).length === 0) {
+          enemyEl.innerHTML = '<div class="text-xs text-slate-400 italic text-center py-6">No enemies on the field.</div>';
+        } else {
+          enemyEl.innerHTML = state.enemies.map(e => {
+            const isDown = e.hp <= 0;
+            const isBroken = !isDown && e.maxShields > 0 && e.shields <= 0;
+            const effMaxHp = getEffectiveMaxHp(e);
+            const isWounded = effMaxHp < (e.maxHp || 1);
+            const isCrit = !isDown && effMaxHp > 0 && (e.hp / effMaxHp) <= 0.10;
+            const hpPct = effMaxHp > 0 ? Math.max(0, Math.min(100, Math.round((e.hp / effMaxHp) * 100))) : 0;
+            const { eff, delta } = getEffectiveEnemyStats(e);
+
+            const activeWeakIds = Object.keys(e.weaknesses || {}).filter(k => e.weaknesses[k]);
+            const weakIconsHTML = activeWeakIds.length === 0
+              ? '<span class="text-[10px] text-slate-500 italic">None</span>'
+              : activeWeakIds.map(wId => {
+                  const w = WEAPON_ELEMENTS.find(x => x.id === wId);
+                  if (!w) return '';
+                  const rev = Boolean(e.revealed?.[wId]);
+                  const locked = Boolean(e.lockedWeaknesses?.[wId]);
+                  if (appMode === 'play') {
+                    return rev
+                      ? `<span title="${w.label}${locked ? ' (Shield Locked)' : ''}" class="relative inline-flex items-center justify-center w-6 h-6 rounded border ${locked ? 'bg-slate-900 border-slate-500 opacity-65' : 'bg-amber-500/25 border-amber-400'}">${w.svg}${locked ? '<span class="absolute -bottom-1 -right-1 text-[8px] bg-slate-950 rounded px-0.5">🔒</span>' : ''}</span>`
+                      : `<span title="Unknown Weakness${locked ? ' (Shield Locked)' : ''}" class="relative inline-flex items-center justify-center w-6 h-6 rounded border border-slate-700 bg-slate-900 font-mono text-[11px] font-bold text-slate-400">?${locked ? '<span class="absolute -bottom-1 -right-1 text-[8px] bg-slate-950 rounded px-0.5">🔒</span>' : ''}</span>`;
+                  }
+                  return `
+                    <button type="button" onclick="toggleEnemyReveal('${e.id}','${wId}')"
+                      title="${w.label} (${rev ? 'Revealed to Players' : 'Hidden from Players'}${locked ? ' • 🔒 SHIELD LOCKED' : ''} — Click to toggle reveal)"
+                      class="relative inline-flex items-center justify-center w-6 h-6 rounded border transition ${locked ? 'bg-slate-900 border-rose-400/70 opacity-75' : (rev ? 'bg-amber-500/25 border-amber-400' : 'bg-slate-900/70 border-dashed border-slate-500 opacity-75')}">
+                      ${w.svg}
+                      ${!rev ? '<span class="absolute -top-1 -right-1 text-[8px] bg-slate-950 text-slate-300 px-0.5 rounded">?</span>' : ''}
+                      ${locked ? '<span class="absolute -bottom-1 -right-1 text-[8px] bg-slate-950 rounded px-0.5">🔒</span>' : ''}
+                    </button>
+                  `;
+                }).join('');
+
+            const activeResIds = Object.keys(e.resistances || {}).filter(k => e.resistances[k]);
+            const visibleResIds = appMode === 'play'
+              ? activeResIds.filter(rId => Boolean(e.revealedResistances?.[rId]))
+              : activeResIds;
+            const resIconsHTML = visibleResIds.map(rId => {
+              const meta = getResistanceMeta(rId);
+              if (!meta) return '';
+              const rev = Boolean(e.revealedResistances?.[rId]);
+              if (appMode === 'play') {
+                return `<span title="Resists ${meta.label}" class="inline-flex items-center gap-0.5 px-1.5 h-5 rounded border bg-cyan-950/80 border-cyan-400/70 text-[9.5px] font-bold text-cyan-200">${meta.html}${!meta.isWeaponElem ? `<span>${meta.label}</span>` : ''}</span>`;
+              }
+              return `
+                <button type="button" onclick="toggleEnemyResistanceReveal('${e.id}','${rId}')"
+                  title="Resists ${meta.label} (${rev ? 'Revealed to Players' : 'Hidden from Players'} — Click to toggle)"
+                  class="relative inline-flex items-center gap-0.5 px-1.5 h-5 rounded border text-[9.5px] font-bold transition ${rev ? 'bg-cyan-950/90 border-cyan-400 text-cyan-200' : 'bg-slate-900/70 border-dashed border-slate-500 text-slate-300 opacity-75'}">
+                  ${meta.html}${!meta.isWeaponElem ? `<span>${meta.label}</span>` : ''}
+                  ${!rev ? '<span class="absolute -top-1 -right-1 text-[8px] bg-slate-950 text-slate-300 px-0.5 rounded">?</span>' : ''}
+                </button>
+              `;
+            }).join('');
+
+            const statBox = (label, val, d) => `
+              <div class="bg-slate-900/90 border border-slate-800 rounded py-0.5 text-center">
+                <div class="text-[8px] text-slate-400">${label}</div>
+                <div class="font-mono text-[10px] font-extrabold ${d > 0 ? 'text-emerald-300' : (d < 0 ? 'text-rose-300' : 'text-white')}">${val}</div>
+              </div>
+            `;
+
+            return `
+              <div class="bg-slate-950/90 border ${isDown ? 'border-slate-700 opacity-65' : (isBroken ? 'border-amber-400' : 'border-rose-500/35')} rounded-xl p-2.5 space-y-2 text-xs">
+                <div class="flex items-start justify-between gap-1.5">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <span class="w-3 h-3 rounded-full shrink-0" style="background:${isDown ? '#64748b' : (e.color || '#e11d48')}"></span>
+                    <div class="min-w-0">
+                      <strong class="font-cinzel text-sm block truncate ${appMode === 'play' ? getEnemyHPNameClass(e) : (isDown ? 'text-slate-400 line-through' : 'text-white')}">${escapeHtml(e.name)}</strong>
+                      <div class="flex items-center gap-1 mt-0.5">
+                        ${isDown ? '<span class="px-1.5 rounded bg-slate-800 text-slate-300 text-[9px] font-extrabold">💀 DEFEATED</span>' : ''}
+                        ${isBroken ? '<span class="px-1.5 rounded bg-amber-400 text-slate-950 text-[9px] font-extrabold">💥 BROKEN</span>' : ''}
+                        ${isCrit && appMode === 'dm' ? '<span class="px-1.5 rounded bg-rose-600 text-white text-[9px] font-extrabold">CRITICAL</span>' : ''}
+                      </div>
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-1 shrink-0">
+                    ${appMode === 'dm' ? `<button type="button" onclick="openQuickStatusModal('enemy','${e.id}')" title="Add Status Effect" class="px-1.5 py-0.5 rounded bg-purple-900/80 hover:bg-purple-700 text-purple-100 text-[10px] font-bold">+✨</button>` : ''}
+                    <button type="button" onclick="openCombatantSheetModal('enemy','${e.id}','stats')" title="Open Sheet" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-amber-500 hover:text-slate-950 text-amber-200 text-[10px] font-bold">📜</button>
+                    ${appMode === 'dm' ? `<button type="button" onclick="deleteCombatant('enemy','${e.id}')" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-rose-700 text-slate-300 text-[10px]">✕</button>` : ''}
+                  </div>
+                </div>
+
+                <!-- DM-Only HP Bar & Math Input -->
+                ${appMode === 'dm' ? `
+                  <div class="space-y-1">
+                    <div class="flex items-center justify-between gap-1 font-mono text-[11px]">
+                      <span class="font-bold text-rose-300" title="${isWounded ? `Base Max HP: ${e.maxHp} (Reduced by Wounded)` : ''}">
+                        HP ${e.hp}/${effMaxHp}${isWounded ? ` <span class="text-[9.5px] text-rose-400/80 line-through">${e.maxHp}</span>` : ''}
+                      </span>
+                      <div class="flex items-center gap-1">
+                        <input id="enemy-hp-math-${e.id}" type="text" placeholder="±HP"
+                          onkeydown="if(event.key==='Enter'){ event.preventDefault(); applyMathToVital('enemy','${e.id}','hp'); }"
+                          class="w-14 bg-slate-900 border border-slate-700 rounded px-1 py-0.5 text-center text-[10.5px] text-white" />
+                        <button type="button" onclick="applyMathToVital('enemy','${e.id}','hp')" class="px-1.5 py-0.5 rounded bg-emerald-700 hover:bg-emerald-600 text-white font-bold">✓</button>
+                      </div>
+                    </div>
+                    <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                      <div class="h-full ${hpPct < 15 ? 'bg-rose-500' : (hpPct < 50 ? 'bg-amber-400' : 'bg-emerald-500')}" style="width:${hpPct}%"></div>
+                    </div>
+                  </div>
+                ` : ''}
+
+                <!-- Shields & Weaknesses -->
+                <div class="flex flex-wrap items-center justify-between gap-1.5 bg-slate-900/75 rounded-lg px-2 py-1">
+                  <div class="flex items-center gap-1 font-mono text-[11px]">
+                    ${appMode === 'dm' ? `<button type="button" onclick="adjustShields('enemy','${e.id}',-1)" class="px-1.5 rounded bg-slate-800 hover:bg-rose-700 text-white">-</button>` : ''}
+                    <span class="font-extrabold ${isBroken ? 'text-amber-300' : 'text-sky-300'}">🛡️ ${e.shields}/${e.maxShields}</span>
+                    ${appMode === 'dm' ? `<button type="button" onclick="adjustShields('enemy','${e.id}',1)" class="px-1.5 rounded bg-slate-800 hover:bg-sky-700 text-white">+</button>` : ''}
+                    ${appMode === 'dm' && isBroken ? `<button type="button" onclick="restoreShields('enemy','${e.id}')" title="Restore Shields" class="px-1.5 rounded bg-amber-500 text-slate-950 font-bold text-[10px]">↺</button>` : ''}
+                  </div>
+                  <div class="flex flex-wrap items-center gap-1">
+                    ${weakIconsHTML}
+                    ${appMode === 'dm' ? `<button type="button" onclick="openCombatantSheetModal('enemy','${e.id}','stats')" class="ml-1 text-[10px] text-amber-300 hover:underline font-bold">✏️</button>` : ''}
+                  </div>
+                </div>
+
+                ${visibleResIds.length > 0 ? `
+                  <div class="flex flex-wrap items-center justify-between gap-1 bg-slate-900/70 border border-cyan-500/25 rounded-lg px-2 py-1">
+                    <div class="flex flex-wrap items-center gap-1">
+                      <span class="text-[9.5px] font-bold text-cyan-300">🛡️ Resists:</span>
+                      ${resIconsHTML}
+                    </div>
+                    ${appMode === 'dm' ? `<button type="button" onclick="openCombatantSheetModal('enemy','${e.id}','stats')" class="text-[9.5px] text-cyan-300 hover:underline font-bold">✏️</button>` : ''}
+                  </div>
+                ` : ''}
+
+                <!-- DM-Only Combat Stats Strip -->
+                ${appMode === 'dm' ? `
+                  <div class="grid grid-cols-8 gap-1">
+                    ${statBox('PATK', eff.pAtk, delta.pAtk)}
+                    ${statBox('PDEF', eff.pDef, delta.pDef)}
+                    ${statBox('EATK', eff.eAtk, delta.eAtk)}
+                    ${statBox('EDEF', eff.eDef, delta.eDef)}
+                    ${statBox('ACC',  eff.acc,  delta.acc)}
+                    ${statBox('EVA',  eff.eva,  delta.eva)}
+                    ${statBox('CRT',  eff.crt,  delta.crt)}
+                    ${statBox('SPD',  eff.spd,  delta.spd)}
+                  </div>
+                ` : ''}
+
+                ${renderStatusPillsHTML(e, 'enemy')}
+              </div>
+            `;
+          }).join('');
+        }
+      }
+
+      // --- PARTY ROSTER (STREAMLINED COMPACT CARDS) ---
+      if (partyEl) {
+        if ((state.allies || []).length === 0) {
+          partyEl.innerHTML = '<div class="text-xs text-slate-400 italic text-center py-6">No Travelers in party. Click + Traveler or import JSON.</div>';
+        } else {
+          partyEl.innerHTML = state.allies.map(a => {
+            const isDown = a.hp <= 0;
+            const effMaxHp = getEffectiveMaxHp(a);
+            const isWounded = effMaxHp < (a.maxHp || 1);
+            const isTerrorized = hasStatus(a, 'terror');
+            const isCrit = !isDown && effMaxHp > 0 && (a.hp / effMaxHp) <= 0.10;
+            const isBroken = !isDown && a.maxShields > 0 && a.shields <= 0;
+            const hpPct = effMaxHp > 0 ? Math.max(0, Math.min(100, Math.round((a.hp / effMaxHp) * 100))) : 0;
+            const spPct = a.maxSp > 0 ? Math.max(0, Math.min(100, Math.round((a.sp / a.maxSp) * 100))) : 0;
+            const { eff, delta } = getEffectiveAllyStats(a);
+
+            const pj = jobsMap[String(a.job || 'warrior').toLowerCase()] || { label: a.job || 'Traveler' };
+            const sj = (a.secondaryJob && a.secondaryJob !== 'none') ? (jobsMap[String(a.secondaryJob).toLowerCase()] || { label: a.secondaryJob }) : null;
+            const jobSubline = `${pj.label} Lv.${a.jobLevel || 1}` + (sj && sj.id !== 'none' ? ` / ${sj.label} Lv.${a.secondaryJobLevel || 1}` : '');
+
+            const allyWeakIds = Object.keys(a.weaknesses || {}).filter(k => a.weaknesses[k]);
+            const allyWeakHTML = allyWeakIds.map(wId => {
+              const w = WEAPON_ELEMENTS.find(x => x.id === wId);
+              return w ? `<span title="${w.label}" class="inline-flex items-center justify-center w-5 h-5 rounded border bg-amber-500/20 border-amber-400">${w.svg}</span>` : '';
+            }).join('');
+
+            const allyResIds = Object.keys(a.resistances || {}).filter(k => a.resistances[k]);
+            const allyResHTML = allyResIds.map(rId => {
+              const meta = getResistanceMeta(rId);
+              return meta ? `<span title="Resists ${meta.label}" class="inline-flex items-center gap-0.5 px-1 h-5 rounded border bg-cyan-950/80 border-cyan-400/70 text-[9.5px] font-bold text-cyan-200">${meta.html}${!meta.isWeaponElem ? `<span>${meta.label}</span>` : ''}</span>` : '';
+            }).join('');
+
+            const bpPips = Array.from({ length: a.maxBp || 5 }, (_, i) => {
+              const filled = i < (a.bp || 0);
+              return `<button type="button" onclick="setAllyBP('${a.id}', ${filled && a.bp === i + 1 ? i : i + 1})"
+                class="w-3.5 h-3.5 rounded-full border transition ${filled ? 'bg-amber-400 border-amber-200 shadow' : 'bg-slate-900 border-slate-600 hover:border-amber-400'}"></button>`;
+            }).join('');
+
+            const weaponSlots = ['weapon1', 'weapon2', 'weapon3', 'weapon4']
+              .map(k => ({ key: k, item: a.equipment?.[k] }))
+              .filter(x => x.item && String(x.item.name || '').trim());
+
+            const statBox = (label, val, d) => `
+              <div class="bg-slate-900/90 border border-slate-800 rounded py-0.5 text-center">
+                <div class="text-[8px] text-slate-400">${label}</div>
+                <div class="font-mono text-[10px] font-extrabold ${d > 0 ? 'text-emerald-300' : (d < 0 ? 'text-rose-300' : 'text-white')}">${val}</div>
+              </div>
+            `;
+
+            return `
+              <div class="bg-slate-950/90 border ${isDown ? 'border-slate-700 opacity-70' : (isCrit ? 'border-rose-500' : 'border-sky-500/35')} rounded-xl p-2.5 space-y-1.5 text-xs">
+                <!-- Header Row -->
+                <div class="flex items-start justify-between gap-1.5">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <span class="w-3 h-3 rounded-full shrink-0" style="background:${isDown ? '#64748b' : (a.color || '#f59e0b')}"></span>
+                    <div class="min-w-0">
+                      <strong class="font-cinzel text-sm text-white block truncate">${escapeHtml(a.name)}</strong>
+                      <div class="text-[10.5px] text-amber-300 font-semibold truncate">${escapeHtml(jobSubline)}</div>
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-1 shrink-0">
+                    ${appMode === 'dm' ? `<button type="button" onclick="openQuickStatusModal('ally','${a.id}')" title="Add Status" class="px-1.5 py-0.5 rounded bg-purple-900/80 hover:bg-purple-700 text-purple-100 text-[10px] font-bold">+✨</button>` : ''}
+                    <button type="button" onclick="openCombatantSheetModal('ally','${a.id}','skills')" class="px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-extrabold">✨ Skills</button>
+                    <button type="button" onclick="openCombatantSheetModal('ally','${a.id}','stats')" title="Open Full Sheet" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-amber-500 hover:text-slate-950 text-amber-200 text-[10px] font-bold">📜</button>
+                    ${appMode === 'dm' ? `<button type="button" onclick="deleteCombatant('ally','${a.id}')" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-rose-700 text-slate-300 text-[10px]">✕</button>` : ''}
+                  </div>
+                </div>
+
+                ${(isDown || isCrit || isBroken) ? `
+                  <div class="flex items-center gap-1">
+                    ${isDown ? '<span class="px-1.5 rounded bg-slate-800 text-slate-300 text-[9px] font-extrabold">💀 DOWNED</span>' : ''}
+                    ${isCrit ? '<span class="px-1.5 rounded bg-rose-600 text-white text-[9px] font-extrabold animate-pulse">⚠️ CRITICAL HP</span>' : ''}
+                    ${isBroken ? '<span class="px-1.5 rounded bg-amber-400 text-slate-950 text-[9px] font-extrabold">💥 BROKEN</span>' : ''}
+                  </div>
+                ` : ''}
+
+                <!-- Compact Side-by-Side HP & SP Bars -->
+                <div class="grid grid-cols-2 gap-1.5">
+                  <div class="space-y-1">
+                    <div class="flex items-center justify-between gap-1 font-mono text-[10.5px]">
+                      <span class="font-bold ${isWounded ? 'text-rose-300' : 'text-emerald-300'}" title="${isWounded ? `Base Max HP: ${a.maxHp} (Reduced by Wounded)` : ''}">
+                        HP ${a.hp}/${effMaxHp}${isWounded ? ` <span class="text-[9px] text-slate-500 line-through">${a.maxHp}</span>` : ''}
+                      </span>
+                      <div class="flex items-center gap-0.5">
+                        <input id="ally-hp-math-${a.id}" type="text" placeholder="±HP"
+                          onkeydown="if(event.key==='Enter'){ event.preventDefault(); applyMathToVital('ally','${a.id}','hp'); }"
+                          class="w-11 bg-slate-900 border border-slate-700 rounded px-1 py-0.2 text-center text-[10px] text-white" />
+                        <button type="button" onclick="applyMathToVital('ally','${a.id}','hp')" class="px-1 rounded bg-emerald-700 text-white font-bold text-[10px]">✓</button>
+                      </div>
+                    </div>
+                    <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                      <div class="h-full ${isCrit ? 'bg-rose-500' : 'bg-emerald-500'}" style="width:${hpPct}%"></div>
+                    </div>
+                  </div>
+                  <div class="space-y-1">
+                    <div class="flex items-center justify-between gap-1 font-mono text-[10.5px]">
+                      <span class="font-bold text-sky-300">SP ${a.sp}/${a.maxSp}</span>
+                      <div class="flex items-center gap-0.5">
+                        <input id="ally-sp-math-${a.id}" type="text" placeholder="±SP"
+                          onkeydown="if(event.key==='Enter'){ event.preventDefault(); applyMathToVital('ally','${a.id}','sp'); }"
+                          class="w-11 bg-slate-900 border border-slate-700 rounded px-1 py-0.2 text-center text-[10px] text-white" />
+                        <button type="button" onclick="applyMathToVital('ally','${a.id}','sp')" class="px-1 rounded bg-sky-700 text-white font-bold text-[10px]">✓</button>
+                      </div>
+                    </div>
+                    <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                      <div class="h-full bg-sky-500" style="width:${spPct}%"></div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Single Compact BP Pips + Held Weapon Row -->
+                <div class="flex items-center justify-between gap-1.5 bg-slate-900/80 border ${isTerrorized ? 'border-violet-500/60' : 'border-slate-800'} rounded-lg px-2 py-1">
+                  <div class="flex items-center gap-1 shrink-0">
+                    <span class="font-mono text-[10px] font-extrabold ${isTerrorized ? 'text-violet-300' : 'text-amber-300'}">BP:</span>
+                    <div class="flex items-center gap-1 ${isTerrorized ? 'opacity-50' : ''}">${bpPips}</div>
+                    ${isTerrorized ? '<span class="px-1 rounded bg-violet-950 border border-violet-400/60 text-[8.5px] font-extrabold text-violet-200" title="Terror: Cannot gain or spend BP">😱 LOCKED</span>' : ''}
+                  </div>
+                  <select onchange="setAllyHeldWeapon('${a.id}', this.value)"
+                    title="Held Weapon (adds its P.ATK & E.ATK to displayed stats)"
+                    class="min-w-0 max-w-[140px] bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 text-[10px] font-bold text-amber-200 truncate">
+                    <option value="" ${!a.heldWeaponSlot ? 'selected' : ''}>⚔️ No Weapon</option>
+                    ${weaponSlots.map(ws => `<option value="${ws.key}" ${a.heldWeaponSlot === ws.key ? 'selected' : ''}>⚔️ ${escapeHtml(ws.item.name)}</option>`).join('')}
+                  </select>
+                </div>
+
+                <!-- Optional Ally Gimmick Shields -->
+                ${a.maxShields > 0 ? `
+                  <div class="flex items-center justify-between bg-slate-900/80 rounded-lg px-2 py-0.5 font-mono text-[10.5px]">
+                    <span class="text-sky-300 font-bold">🛡️ Shields: ${a.shields}/${a.maxShields}</span>
+                    ${appMode === 'dm' ? `
+                      <div class="flex items-center gap-1">
+                        <button type="button" onclick="adjustShields('ally','${a.id}',-1)" class="px-1.5 rounded bg-slate-800 text-white">-</button>
+                        <button type="button" onclick="adjustShields('ally','${a.id}',1)" class="px-1.5 rounded bg-slate-800 text-white">+</button>
+                        <button type="button" onclick="restoreShields('ally','${a.id}')" class="px-1.5 rounded bg-amber-500 text-slate-950 font-bold text-[10px]">↺</button>
+                      </div>
+                    ` : ''}
+                  </div>
+                ` : ''}
+
+                ${allyWeakIds.length > 0 ? `
+                  <div class="flex flex-wrap items-center justify-between gap-1 bg-slate-900/80 rounded-lg px-2 py-0.5">
+                    <div class="flex flex-wrap items-center gap-1">
+                      <span class="text-[9.5px] font-bold text-amber-300">Weak:</span>
+                      ${allyWeakHTML}
+                    </div>
+                    ${appMode === 'dm' ? `<button type="button" onclick="openCombatantSheetModal('ally','${a.id}','stats')" class="text-[9.5px] text-amber-300 hover:underline font-bold">✏️</button>` : ''}
+                  </div>
+                ` : ''}
+
+                ${allyResIds.length > 0 ? `
+                  <div class="flex flex-wrap items-center justify-between gap-1 bg-slate-900/80 border border-cyan-500/25 rounded-lg px-2 py-0.5">
+                    <div class="flex flex-wrap items-center gap-1">
+                      <span class="text-[9.5px] font-bold text-cyan-300">🛡️ Resists:</span>
+                      ${allyResHTML}
+                    </div>
+                    ${appMode === 'dm' ? `<button type="button" onclick="openCombatantSheetModal('ally','${a.id}','stats')" class="text-[9.5px] text-cyan-300 hover:underline font-bold">✏️</button>` : ''}
+                  </div>
+                ` : ''}
+
+                <!-- Compact 8-Column Effective Combat Stats Strip -->
+                <div class="grid grid-cols-8 gap-1">
+                  ${statBox('PATK', eff.pAtk, delta.pAtk)}
+                  ${statBox('PDEF', eff.pDef, delta.pDef)}
+                  ${statBox('EATK', eff.eAtk, delta.eAtk)}
+                  ${statBox('EDEF', eff.eDef, delta.eDef)}
+                  ${statBox('ACC',  eff.acc,  delta.acc)}
+                  ${statBox('EVA',  eff.eva,  delta.eva)}
+                  ${statBox('CRT',  eff.crt,  delta.crt)}
+                  ${statBox('SPD',  eff.spd,  delta.spd)}
+                </div>
+
+                ${renderStatusPillsHTML(a, 'ally')}
+              </div>
+            `;
+          }).join('');
+        }
+      }
+    }
+
+    // =========================================================================
+    // RENDERING: BOTTOM TURN ORDER BAR
+    // =========================================================================
+    function renderTurnOrder() {
+      const el = document.getElementById('turn-order-strip');
+      if (!el) return;
+      const all = [
+        ...(state.allies || []).map(a => {
+          const { eff, delta } = getEffectiveAllyStats(a);
+          return { kind: 'ally', data: a, spd: eff.spd, roll: a.initRoll || 0, orderFlag: delta.turnOrder };
+        }),
+        ...(state.enemies || []).map(e => {
+          const { eff, delta } = getEffectiveEnemyStats(e);
+          return { kind: 'enemy', data: e, spd: eff.spd, roll: e.initRoll || 0, orderFlag: delta.turnOrder };
+        })
+      ].filter(x => x.data.hp > 0);
+
+      all.sort((a, b) => {
+        const rank = (f) => f === 'first' ? 2 : (f === 'last' ? 0 : 1);
+        if (rank(b.orderFlag) !== rank(a.orderFlag)) return rank(b.orderFlag) - rank(a.orderFlag);
+        return (b.spd + b.roll) - (a.spd + a.roll);
+      });
+
+      if (all.length === 0) {
+        el.innerHTML = '<span class="text-xs text-slate-400 italic">No active combatants.</span>';
+        return;
+      }
+
+      el.innerHTML = all.map((item, idx) => {
+        const c = item.data;
+        const isEnemy = item.kind === 'enemy';
+        const totalSpd = item.spd + item.roll;
+        const spdLabel = (isEnemy && appMode === 'play') ? '???' : `${totalSpd}${item.roll ? ` (+${item.roll})` : ''}`;
+        const tag = item.orderFlag === 'first' ? '⚡1ST' : (item.orderFlag === 'last' ? '🕸️LAST' : '');
+        const statusIcons = (c.statusEffects || []).map(se => STATUS_CATALOG.find(x => x.id === se.id)?.icon || '').join('');
+
+        return `
+          <div onclick="openCombatantSheetModal('${item.kind}','${c.id}','${isEnemy ? 'stats' : 'skills'}')"
+            class="cursor-pointer flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-xs transition hover:scale-105 ${
+              isEnemy ? 'bg-rose-950/50 border-rose-500/45' : 'bg-sky-950/50 border-sky-500/45'
+            }">
+            <span class="font-mono text-[10px] font-extrabold text-amber-300">#${idx + 1}</span>
+            <span class="w-2.5 h-2.5 rounded-full" style="background:${c.color || (isEnemy ? '#e11d48' : '#f59e0b')}"></span>
+            <strong class="${isEnemy && appMode === 'play' ? getEnemyHPNameClass(c) : 'text-white'}">${escapeHtml(c.name)}</strong>
+            ${tag ? `<span class="px-1 rounded bg-slate-950 text-[9px] font-extrabold text-cyan-300">${tag}</span>` : ''}
+            ${statusIcons ? `<span class="text-[11px]">${statusIcons}</span>` : ''}
+            <span class="font-mono text-[10.5px] text-slate-300 ml-0.5">SPD ${spdLabel}</span>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // =========================================================================
+    // COMBAT ACTIONS: HP/SP, BP, HELD WEAPON, SHIELDS, ROUNDS, DRAG & DROP
+    // =========================================================================
+    function applyMathToVital(kind, id, prop) {
+      const list = kind === 'ally' ? state.allies : state.enemies;
+      const ent = list.find(x => x.id === id);
+      const inp = document.getElementById(`${kind}-${prop}-math-${id}`);
+      if (!ent || !inp || !inp.value.trim()) return;
+      const raw = inp.value.trim();
+      const cleaned = raw.replace(/\s+/g, '');
+      if (!/^[0-9+\-*/().]+$/.test(cleaned)) { inp.value = ''; return; }
+      try {
+        const val = Math.round(Function('"use strict"; return (' + cleaned + ')')());
+        const isRel = raw.startsWith('+') || raw.startsWith('-');
+        let effDelta = val;
+        if (isRel && val > 0 && hasStatus(ent, 'blighted')) {
+          effDelta = Math.floor(val / 2);
+          notify(`☣️ Blighted halved ${ent.name}'s ${prop.toUpperCase()} healing to +${effDelta}!`, 'amber');
+        }
+        const maxVal = prop === 'hp' ? getEffectiveMaxHp(ent) : ent.maxSp;
+        ent[prop] = Math.max(0, Math.min(maxVal, isRel ? (ent[prop] + effDelta) : val));
+        if (prop === 'hp' && ent.hp <= 0) {
+          tryTriggerEncoreRevive(ent);
+        }
+        inp.value = '';
+        persistState();
+        renderAll();
+      } catch (e) {}
+    }
+
+    function tryTriggerEncoreRevive(ent) {
+      if (!ent || ent.hp > 0 || !Array.isArray(ent.statusEffects)) return false;
+      const idx = ent.statusEffects.findIndex(s => s.id === 'encore');
+      if (idx === -1) return false;
+      const se = ent.statusEffects[idx];
+      const nextStacks = (parseInt(se.stacks, 10) || 1) - 1;
+      if (nextStacks <= 0) ent.statusEffects.splice(idx, 1);
+      else se.stacks = nextStacks;
+      const reviveHp = Math.max(1, Math.ceil(getEffectiveMaxHp(ent) * 0.25));
+      ent.hp = reviveHp;
+      notify(`🕊️ ENCORE! ${ent.name} self-revived with ${reviveHp} HP (25%)!`, 'emerald');
+      return true;
+    }
+
+    function setAllyBP(allyId, bp) {
+      const a = state.allies.find(x => x.id === allyId);
+      if (!a) return;
+      a.bp = Math.max(0, Math.min(a.maxBp || 5, bp));
+      persistState();
+      renderPartyAndEnemies();
+    }
+
+    function setAllyHeldWeapon(allyId, slotKey) {
+      const a = state.allies.find(x => x.id === allyId);
+      if (!a) return;
+      a.heldWeaponSlot = slotKey || '';
+      persistState();
+      renderPartyAndEnemies();
+    }
+
+    function adjustShields(kind, id, delta) {
+      if (appMode !== 'dm') return;
+      const ent = (kind === 'ally' ? state.allies : state.enemies).find(x => x.id === id);
+      if (!ent) return;
+      ent.shields = Math.max(0, Math.min(ent.maxShields || 0, (ent.shields || 0) + delta));
+      persistState();
+      renderAll();
+    }
+
+    function restoreShields(kind, id) {
+      if (appMode !== 'dm') return;
+      const ent = (kind === 'ally' ? state.allies : state.enemies).find(x => x.id === id);
+      if (!ent) return;
+      ent.shields = ent.maxShields || 0;
+      persistState();
+      renderAll();
+      notify(`Restored ${ent.name}'s Shields to ${ent.shields}!`, 'emerald');
+    }
+
+    function toggleEnemyReveal(enemyId, wId) {
+      if (appMode !== 'dm') return;
+      const e = state.enemies.find(x => x.id === enemyId);
+      if (!e) return;
+      if (!e.revealed) e.revealed = {};
+      e.revealed[wId] = !e.revealed[wId];
+      persistState();
+      renderPartyAndEnemies();
+    }
+
+    function toggleEnemyResistanceReveal(enemyId, resId) {
+      if (appMode !== 'dm') return;
+      const e = state.enemies.find(x => x.id === enemyId);
+      if (!e) return;
+      if (!e.revealedResistances) e.revealedResistances = {};
+      e.revealedResistances[resId] = !e.revealedResistances[resId];
+      persistState();
+      renderPartyAndEnemies();
+    }
+
+    function rollInitiativeForAll() {
+      if (appMode !== 'dm') return;
+      state.allies.forEach(a => { a.initRoll = Math.floor(Math.random() * 6) + 1; });
+      state.enemies.forEach(e => { e.initRoll = Math.floor(Math.random() * 6) + 1; });
+      persistState();
+      renderTurnOrder();
+      notify('🎲 Rolled +1d6 SPD for all combatants!', 'emerald');
+    }
+
+    function resetInitiativeRolls() {
+      if (appMode !== 'dm') return;
+      state.allies.forEach(a => { a.initRoll = 0; });
+      state.enemies.forEach(e => { e.initRoll = 0; });
+      persistState();
+      renderTurnOrder();
+      notify('Reset Turn Order initiative rolls.', 'amber');
+    }
+
+    function advanceCombatRound() {
+      if (appMode !== 'dm') return;
+      state.round = (state.round || 1) + 1;
+      const logNotes = [];
+
+      const processCombatant = (ent, isAlly) => {
+        if (ent.hp <= 0) return;
+        const isTerrorized = hasStatus(ent, 'terror');
+        const isBlighted = hasStatus(ent, 'blighted');
+        if (isAlly) {
+          if (isTerrorized) {
+            logNotes.push(`${ent.name} BP blocked (Terror)`);
+          } else {
+            const bpGain = hasStatus(ent, 'invigorated') ? 2 : 1;
+            ent.bp = Math.min(ent.maxBp || 5, (ent.bp || 0) + bpGain);
+            if (bpGain > 1) logNotes.push(`${ent.name} +2 BP (Invigorated)`);
+          }
+        }
+        const effMaxHp = getEffectiveMaxHp(ent);
+        const remaining = [];
+        (ent.statusEffects || []).forEach(se => {
+          const def = STATUS_CATALOG.find(c => c.id === se.id);
+          const lvIdx = Math.max(0, Math.min(4, (parseInt(se.level, 10) || 1) - 1));
+          if (def?.dot && Array.isArray(def.values)) {
+            const dmg = def.values[lvIdx] || 0;
+            ent.hp = Math.max(0, ent.hp - dmg);
+            logNotes.push(`${ent.name} -${dmg} HP (${def.label})`);
+          }
+          if (def?.hpRegen && Array.isArray(def.values)) {
+            const rawHeal = def.values[lvIdx] || 0;
+            const heal = isBlighted ? Math.floor(rawHeal / 2) : rawHeal;
+            ent.hp = Math.min(effMaxHp, ent.hp + heal);
+            logNotes.push(`${ent.name} +${heal} HP (${def.label}${isBlighted ? ' ÷2' : ''})`);
+          }
+          if (isAlly && def?.spRegen && Array.isArray(def.values)) {
+            const rawSp = def.values[lvIdx] || 0;
+            const spGain = isBlighted ? Math.floor(rawSp / 2) : rawSp;
+            ent.sp = Math.min(ent.maxSp, ent.sp + spGain);
+            logNotes.push(`${ent.name} +${spGain} SP (${def.label}${isBlighted ? ' ÷2' : ''})`);
+          }
+          if (isAlly && def?.spDrain && Array.isArray(def.values)) {
+            const spLoss = def.values[lvIdx] || 0;
+            ent.sp = Math.max(0, ent.sp - spLoss);
+            logNotes.push(`${ent.name} -${spLoss} SP (${def.label})`);
+          }
+          if (def?.stackable || se.indefinite) {
+            remaining.push(se);
+          } else {
+            const nextT = (parseInt(se.turns, 10) || 1) - 1;
+            if (nextT > 0) {
+              remaining.push({ ...se, turns: nextT });
+            } else if (se.id === 'doom') {
+              logNotes.push(`⏳ DOOM EXPIRED on ${ent.name}!`);
+            }
+          }
+        });
+        ent.statusEffects = remaining;
+        ent.hp = Math.min(ent.hp, getEffectiveMaxHp(ent));
+        if (ent.hp <= 0) {
+          tryTriggerEncoreRevive(ent);
+        }
+      };
+
+      state.allies.forEach(a => processCombatant(a, true));
+      state.enemies.forEach(e => processCombatant(e, false));
+      persistState();
+      renderAll();
+      notify(`⚡ Round ${state.round}! +1 BP to all living Allies.` + (logNotes.length ? ` (${logNotes.slice(0, 3).join(', ')})` : ''), 'emerald');
+    }
+
+    function addNewAlly() {
+      if (appMode !== 'dm') return;
+      const n = state.allies.length + 1;
+      state.allies.push({
+        id: 'ally_' + Date.now().toString(36),
+        name: `Traveler ${n}`,
+        job: 'warrior',
+        jobLevel: 1,
+        secondaryJob: 'none',
+        secondaryJobLevel: 1,
+        row: 'front',
+        color: '#38bdf8',
+        iconId: 'helm',
+        hp: 48,
+        maxHp: 48,
+        sp: 36,
+        maxSp: 36,
+        bp: 1,
+        maxBp: 5,
+        heldWeaponSlot: '',
+        shields: 0,
+        maxShields: 0,
+        weaknesses: {},
+        resistances: {},
+        initRoll: 0,
+        x: 15,
+        y: Math.min(9, (n - 1) % 10),
+        leaves: 500,
+        exp: 0,
+        stats: { str: 10, dex: 10, int: 10, cha: 10, per: 10, lck: 10 },
+        equipment: createEmptyEquip(),
+        customSkills: [],
+        unlockedSupportSkills: [],
+        equippedSupportSkillIds: [],
+        inventory: [],
+        statusEffects: []
+      });
+      persistState();
+      renderAll();
+    }
+
+    function addNewEnemy() {
+      if (appMode !== 'dm') return;
+      const n = state.enemies.length + 1;
+      state.enemies.push({
+        id: 'enemy_' + Date.now().toString(36),
+        name: `Enemy ${n}`,
+        row: 'front',
+        color: '#e11d48',
+        iconId: 'skull',
+        customImage: '',
+        hp: 60,
+        maxHp: 60,
+        shields: 3,
+        maxShields: 3,
+        initRoll: 0,
+        x: 4,
+        y: Math.min(9, (n - 1) % 10),
+        leaves: 80,
+        weaknesses: { sword: true, fire: true },
+        revealed: { sword: false, fire: false },
+        resistances: {},
+        revealedResistances: {},
+        combatStats: { pAtk: 13, eAtk: 10, pDef: 12, pDefWeak: 6, eDef: 11, eDefWeak: 5, acc: 12, eva: 11, crt: 4, spd: 13 },
+        skills: [{ id: 'esk_' + Date.now().toString(36), name: 'Strike', damageTypes: ['sword'], details: '2d6 + 2 Physical Damage' }],
+        inventory: [],
+        statusEffects: []
+      });
+      persistState();
+      renderAll();
+    }
+
+    function deleteCombatant(kind, id) {
+      if (appMode !== 'dm') return;
+      if (kind === 'ally') state.allies = state.allies.filter(a => a.id !== id);
+      else state.enemies = state.enemies.filter(e => e.id !== id);
+      persistState();
+      renderAll();
+    }
+
+    function setBoardTool(tool) {
+      activeBoardTool = tool;
+      ['move', 'obstacle', 'chest'].forEach(t => {
+        const b = document.getElementById('btn-tool-' + t);
+        if (b) b.className = t === tool
+          ? 'px-2 py-1 rounded-lg bg-amber-500 text-slate-950 font-extrabold'
+          : 'px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold';
+      });
+    }
+
+    function handleGridCellClick(x, y) {
+      if (appMode !== 'dm' || activeBoardTool === 'move') return;
+      const idx = (state.terrain || []).findIndex(t => t.x === x && t.y === y);
+      if (idx !== -1) state.terrain.splice(idx, 1);
+      else state.terrain.push({ x, y, kind: activeBoardTool, opened: false });
+      persistState();
+      renderTacticalGrid();
+    }
+
+    function toggleChestState(x, y) {
+      const t = (state.terrain || []).find(c => c.x === x && c.y === y && c.kind === 'chest');
+      if (!t) return;
+      t.opened = !t.opened;
+      persistState();
+      renderTacticalGrid();
+    }
+
+    function clearAllTerrain() {
+      if (appMode !== 'dm') return;
+      state.terrain = [];
+      persistState();
+      renderTacticalGrid();
+    }
+
+    function handleTokenDragStart(event, kind, id) {
+      event.dataTransfer.setData('text/plain', JSON.stringify({ kind, id }));
+    }
+
+    function handleGridCellDrop(event, x, y) {
+      event.preventDefault();
+      try {
+        const { kind, id } = JSON.parse(event.dataTransfer.getData('text/plain'));
+        if (appMode === 'play' && kind === 'enemy') return;
+        const ent = (kind === 'ally' ? state.allies : state.enemies).find(c => c.id === id);
+        if (!ent) return;
+        ent.x = x;
+        ent.y = y;
+        persistState();
+        renderTacticalGrid();
+      } catch (e) {}
+    }
+
+    // =========================================================================
+    // STATUS EFFECTS MODALS (SINGLE & AoE TEAM)
+    // =========================================================================
+    let activeQuickStatusTarget = null; // { kind, id }
+
+    function syncStatusInputMode(prefix = 'add') {
+      const sel = document.getElementById(`${prefix}-st-id`);
+      if (!sel) return;
+      const def = STATUS_CATALOG.find(c => c.id === sel.value);
+      const isStack = Boolean(def?.stackable);
+      const isDefIndef = Boolean(def?.defaultIndefinite);
+      const hasLevels = Boolean(def && Array.isArray(def.values));
+      const numLbl = document.getElementById(`${prefix}-st-num-label`);
+      const numInp = document.getElementById(`${prefix}-st-turns`);
+      const lvSel = document.getElementById(`${prefix}-st-lv`);
+      const indefChk = document.getElementById(`${prefix}-st-indef`);
+
+      if (numLbl) numLbl.textContent = isStack ? 'Stacks' : 'Turns';
+      if (numInp) numInp.value = isStack ? '1' : '3';
+      if (lvSel) {
+        lvSel.disabled = !hasLevels;
+        lvSel.classList.toggle('opacity-40', !hasLevels);
+      }
+      if (indefChk) {
+        indefChk.disabled = isStack;
+        indefChk.checked = isStack || isDefIndef;
+      }
+    }
+
+    function openQuickStatusModal(kind, id) {
+      if (appMode !== 'dm') return;
+      const ent = (kind === 'ally' ? state.allies : state.enemies).find(x => x.id === id);
+      if (!ent) return;
+      activeQuickStatusTarget = { kind, id };
+      openModal(`
+        <div class="space-y-4 text-xs">
+          <div class="flex items-center justify-between border-b border-slate-800 pb-2">
+            <h3 class="font-cinzel text-base font-extrabold ${kind === 'ally' ? 'text-sky-300' : 'text-rose-300'}">
+              ✨ Manage Status Effects — ${escapeHtml(ent.name)}
+            </h3>
+            <button type="button" onclick="closeModal()" class="px-3 py-1 rounded bg-slate-800 text-white font-bold">✕ Close</button>
+          </div>
+          ${renderStatusEditorBlockHTML(kind, ent)}
+        </div>
+      `);
+      syncStatusInputMode('add');
+    }
+
+    function applyOrMergeStatusEffect(ent, opts) {
+      if (!Array.isArray(ent.statusEffects)) ent.statusEffects = [];
+      const def = STATUS_CATALOG.find(c => c.id === opts.id);
+      const isPositive = Boolean(def && (def.cat === 'buff' || def.positive));
+      if (isPositive && hasStatus(ent, 'blighted')) {
+        return { blocked: 'blighted' };
+      }
+
+      const isStack = Boolean(def?.stackable);
+      const incomingLv = Math.max(1, Math.min(5, parseInt(opts.level, 10) || 1));
+      const existing = ent.statusEffects.find(s => s.id === opts.id);
+
+      if (isStack) {
+        const addStacks = Math.max(1, parseInt(opts.stacks ?? opts.turns, 10) || 1);
+        if (existing) {
+          existing.level = Math.max(parseInt(existing.level, 10) || 1, incomingLv);
+          if (def?.noAutoStack) {
+            const target = def.maxStacks ? Math.min(def.maxStacks, Math.max(existing.stacks || 1, addStacks)) : Math.max(existing.stacks || 1, addStacks);
+            existing.stacks = target;
+          } else {
+            existing.stacks = Math.max(1, parseInt(existing.stacks, 10) || 1) + addStacks;
+          }
+          existing.indefinite = true;
+        } else {
+          const initialStacks = def?.maxStacks ? Math.min(def.maxStacks, addStacks) : addStacks;
+          ent.statusEffects.push({ id: opts.id, level: incomingLv, stacks: initialStacks, indefinite: true });
+        }
+        return { ok: true };
+      }
+
+      const incomingTurns = Math.max(1, parseInt(opts.turns, 10) || 1);
+      const incomingIndef = Boolean(opts.indefinite);
+
+      if (existing) {
+        // Keep the higher level and extend remaining turn duration
+        existing.level = Math.max(parseInt(existing.level, 10) || 1, incomingLv);
+        if (existing.indefinite || incomingIndef) {
+          existing.indefinite = true;
+        } else {
+          existing.turns = (parseInt(existing.turns, 10) || 0) + incomingTurns;
+        }
+      } else {
+        ent.statusEffects.push({ id: opts.id, level: incomingLv, turns: incomingTurns, indefinite: incomingIndef });
+      }
+      if (opts.id === 'wounded') {
+        ent.hp = Math.min(ent.hp, getEffectiveMaxHp(ent));
+      }
+      return { ok: true };
+    }
+
+    function adjustStatusStacks(kind, id, idx, delta) {
+      if (appMode !== 'dm') return;
+      const ent = (kind === 'ally' ? state.allies : state.enemies).find(x => x.id === id);
+      if (!ent || !Array.isArray(ent.statusEffects) || !ent.statusEffects[idx]) return;
+      const se = ent.statusEffects[idx];
+      const next = (parseInt(se.stacks, 10) || 1) + delta;
+      if (next <= 0) ent.statusEffects.splice(idx, 1);
+      else se.stacks = next;
+      persistState();
+      renderAll();
+      if (activeSheetModal && activeSheetModal.id === id) renderActiveSheetModal();
+      else if (activeQuickStatusTarget && activeQuickStatusTarget.id === id && !document.getElementById('modal-backdrop')?.classList.contains('hidden')) {
+        openQuickStatusModal(kind, id);
+      }
+    }
+
+    // =========================================================================
+    // COMBATANT SHEET & SKILLS CASTING MODAL
+    // =========================================================================
+    function openCombatantSheetModal(kind, id, tab = 'stats') {
+      activeSheetModal = { kind, id, tab };
+      skillCastBpChoice = 0;
+      renderActiveSheetModal();
+    }
+
+    function renderActiveSheetModal() {
+      if (!activeSheetModal) { closeModal(); return; }
+      const { kind, id, tab } = activeSheetModal;
+      const ent = (kind === 'ally' ? state.allies : state.enemies).find(x => x.id === id);
+      if (!ent) { closeModal(); return; }
+
+      if (kind === 'ally') {
+        const jobsMap = getJobsMap();
+        const jobList = Object.values(jobsMap).filter(j => j.id !== 'none');
+        const pj = jobsMap[String(ent.job || 'warrior').toLowerCase()] || BASE_JOBS.warrior;
+        const sj = (ent.secondaryJob && ent.secondaryJob !== 'none')
+          ? (jobsMap[String(ent.secondaryJob).toLowerCase()] || BASE_JOBS.none)
+          : BASE_JOBS.none;
+        const weapons = Array.from(new Set([...(pj.weapons || []), ...(sj.id !== 'none' ? (sj.weapons || []) : [])]));
+        const stdAttacks = weapons.map(wId => {
+          const wObj = WEAPON_ELEMENTS.find(w => w.id === wId);
+          return { id: `std_${wId}`, name: `${wObj ? wObj.label : wId} Attack`, spCost: 0, details: 'Standard Attack (2d6 Damage)', isStandard: true };
+        });
+        const allSkills = [...stdAttacks, ...(ent.customSkills || [])];
+        const isTerrorized = hasStatus(ent, 'terror');
+        const hasExhaustion = hasStatus(ent, 'exhaustion');
+        const isSilenced = hasStatus(ent, 'silenced');
+        const isBerserk = hasStatus(ent, 'berserk');
+        if (isTerrorized) skillCastBpChoice = 0;
+
+        let bodyHTML = '';
+        if (tab === 'skills') {
+          const bpButtons = [0, 1, 2, 3].map(n => {
+            const disabled = isTerrorized && n > 0 || (ent.bp || 0) < n;
+            const selected = skillCastBpChoice === n;
+            return `<button type="button" ${disabled ? 'disabled' : ''} onclick="skillCastBpChoice=${n}; renderActiveSheetModal();"
+              class="px-2.5 py-1 rounded-lg font-mono text-xs font-extrabold transition ${
+                selected ? 'bg-amber-400 text-slate-950 shadow' : (disabled ? 'bg-slate-900 text-slate-600 cursor-not-allowed' : 'bg-slate-800 hover:bg-slate-700 text-amber-200')
+              }">+${n} BP</button>`;
+          }).join('');
+
+          bodyHTML = `
+            <div class="space-y-3">
+              <div class="bg-slate-900 border border-slate-800 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
+                <div class="flex flex-wrap items-center gap-2 font-mono">
+                  <span class="px-2 py-0.5 rounded bg-sky-950 border border-sky-500/40 text-sky-200 font-bold">SP: ${ent.sp}/${ent.maxSp}</span>
+                  <span class="px-2 py-0.5 rounded bg-amber-950 border border-amber-500/40 text-amber-200 font-bold">BP: ${ent.bp}/${ent.maxBp || 5}</span>
+                  ${isTerrorized ? '<span class="px-2 py-0.5 rounded bg-violet-950 border border-violet-400 text-violet-200 font-extrabold">😱 TERROR: Cannot Spend BP</span>' : ''}
+                  ${hasExhaustion ? '<span class="px-2 py-0.5 rounded bg-orange-950 border border-orange-400 text-orange-200 font-extrabold">😮‍💨 EXHAUSTION: SP Cost Increased</span>' : ''}
+                  ${isSilenced ? '<span class="px-2 py-0.5 rounded bg-slate-950 border border-violet-400 text-violet-200 font-extrabold">🤐 SILENCED: No SP Skills (Ask DM for Exceptions)</span>' : ''}
+                  ${isBerserk ? '<span class="px-2 py-0.5 rounded bg-red-950 border border-red-400 text-red-200 font-extrabold">💢🔥 BERSERK: No SP Skills/Defend/Items • +1d6 Rolls, -3 CRT</span>' : ''}
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <span class="text-[11px] font-bold text-slate-400">Boost:</span>
+                  ${bpButtons}
+                </div>
+              </div>
+
+              <div class="space-y-1.5 max-h-72 overflow-y-auto pr-1">
+                ${allSkills.map(sk => {
+                  const baseSp = Math.max(0, parseInt(sk.spCost, 10) || 0);
+                  const effSp = getEffectiveSkillSpCost(ent, baseSp);
+                  const spInflated = effSp > baseSp;
+                  const spRestricted = baseSp > 0 && (isSilenced || isBerserk);
+                  const canCast = ent.sp >= effSp && (!isTerrorized || skillCastBpChoice === 0) && (ent.bp || 0) >= skillCastBpChoice && !(baseSp > 0 && isBerserk);
+                  return `
+                    <div class="flex items-center justify-between gap-2 bg-slate-900 border ${spRestricted ? 'border-rose-500/45 opacity-80' : 'border-slate-800'} rounded-xl px-3 py-2">
+                      <div class="min-w-0">
+                        <div class="flex items-center flex-wrap gap-1.5">
+                          <strong class="text-white">${escapeHtml(sk.name)}</strong>
+                          <span class="px-1.5 py-0.2 rounded font-mono text-[10.5px] font-bold ${spInflated ? 'bg-orange-950 border border-orange-400 text-orange-200' : 'bg-sky-950 border border-sky-500/40 text-sky-300'}">
+                            ${effSp} SP${spInflated ? ` (Base ${baseSp})` : ''}
+                          </span>
+                          ${baseSp > 0 && isSilenced ? '<span class="px-1.5 py-0.2 rounded bg-violet-950 border border-violet-400/60 text-[9.5px] font-bold text-violet-200">🤐 Silenced</span>' : ''}
+                          ${baseSp > 0 && isBerserk ? '<span class="px-1.5 py-0.2 rounded bg-red-950 border border-red-400/60 text-[9.5px] font-bold text-red-200">💢 Berserk</span>' : ''}
+                        </div>
+                        <div class="text-[11px] text-slate-400 mt-0.5">${escapeHtml(sk.details || '')}</div>
+                      </div>
+                      <div class="flex items-center gap-1.5 shrink-0">
+                        <button type="button" ${canCast ? '' : 'disabled'} onclick="castTravelerSkill('${ent.id}', '${escapeHtml(sk.name).replace(/'/g, "\\'")}', ${baseSp})"
+                          class="px-3 py-1 rounded-lg font-extrabold text-[11px] transition ${canCast ? (baseSp > 0 && isSilenced ? 'bg-violet-700 hover:bg-violet-600 text-white shadow' : 'bg-indigo-600 hover:bg-indigo-500 text-white shadow') : 'bg-slate-800 text-slate-500 cursor-not-allowed'}">
+                          ${baseSp > 0 && isSilenced ? '🤐 Cast (DM?)' : `✨ Cast${skillCastBpChoice ? ` (+${skillCastBpChoice} BP)` : ''}`}
+                        </button>
+                        ${!sk.isStandard && appMode === 'dm' ? `<button type="button" onclick="removeAllySheetSkill('${ent.id}','${sk.id}')" class="px-1.5 py-1 rounded bg-slate-800 hover:bg-rose-700 text-slate-300">✕</button>` : ''}
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+
+              ${appMode === 'dm' ? `
+                <div class="grid grid-cols-12 gap-1.5 pt-2 border-t border-slate-800">
+                  <input id="ally-sh-sk-name" type="text" placeholder="Add Custom Skill..." class="col-span-5 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-white" />
+                  <input id="ally-sh-sk-sp" type="number" min="0" value="6" class="col-span-2 bg-slate-900 border border-slate-700 rounded px-1 py-1 text-center font-mono text-sky-300" />
+                  <input id="ally-sh-sk-det" type="text" placeholder="Effect / Damage" class="col-span-3 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-white" />
+                  <button type="button" onclick="addAllySheetSkill('${ent.id}')" class="col-span-2 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold">+ Add</button>
+                </div>
+              ` : ''}
+            </div>
+          `;
+        } else if (tab === 'stats') {
+          bodyHTML = `
+            <div class="space-y-3">
+              <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 bg-slate-900 p-3 rounded-xl border border-slate-800">
+                <div class="sm:col-span-3">
+                  <label class="block text-[10px] font-bold text-slate-400">Name</label>
+                  <input type="text" ${appMode === 'play' ? 'disabled' : ''} value="${escapeHtml(ent.name)}" onchange="updateAllyProp('${ent.id}','name',this.value)"
+                    class="w-full mt-0.5 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-white font-bold" />
+                </div>
+                <div class="sm:col-span-3">
+                  <label class="block text-[10px] font-bold text-amber-300">Primary Job</label>
+                  <select ${appMode === 'play' ? 'disabled' : ''} onchange="updateAllyProp('${ent.id}','job',this.value)" class="w-full mt-0.5 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-white">
+                    ${jobList.map(j => `<option value="${j.id}" ${String(ent.job || '').toLowerCase() === j.id.toLowerCase() ? 'selected' : ''}>${escapeHtml(j.label)}</option>`).join('')}
+                  </select>
+                </div>
+                <div class="sm:col-span-1">
+                  <label class="block text-[10px] font-bold text-amber-300">Lv</label>
+                  <input type="number" min="1" ${appMode === 'play' ? 'disabled' : ''} value="${ent.jobLevel || 1}" onchange="updateAllyProp('${ent.id}','jobLevel',Math.max(1,parseInt(this.value,10)||1))"
+                    class="w-full mt-0.5 bg-slate-950 border border-slate-700 rounded px-1 py-1 text-center font-mono text-amber-200" />
+                </div>
+                <div class="sm:col-span-3">
+                  <label class="block text-[10px] font-bold text-sky-300">Secondary Job</label>
+                  <select ${appMode === 'play' ? 'disabled' : ''} onchange="updateAllyProp('${ent.id}','secondaryJob',this.value)" class="w-full mt-0.5 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-sky-200">
+                    <option value="none" ${!ent.secondaryJob || ent.secondaryJob === 'none' ? 'selected' : ''}>None</option>
+                    ${jobList.map(j => `<option value="${j.id}" ${String(ent.secondaryJob || '').toLowerCase() === j.id.toLowerCase() ? 'selected' : ''}>${escapeHtml(j.label)}</option>`).join('')}
+                  </select>
+                </div>
+                <div class="sm:col-span-1">
+                  <label class="block text-[10px] font-bold text-sky-300">Sub</label>
+                  <input type="number" min="1" ${appMode === 'play' ? 'disabled' : ''} value="${ent.secondaryJobLevel || 1}" onchange="updateAllyProp('${ent.id}','secondaryJobLevel',Math.max(1,parseInt(this.value,10)||1))"
+                    class="w-full mt-0.5 bg-slate-950 border border-slate-700 rounded px-1 py-1 text-center font-mono text-sky-200" />
+                </div>
+                <div class="sm:col-span-1">
+                  <label class="block text-[10px] font-bold text-slate-400">Shld</label>
+                  <input type="number" min="0" ${appMode === 'play' ? 'disabled' : ''} value="${ent.maxShields || 0}" onchange="updateAllyProp('${ent.id}','maxShields',Math.max(0,parseInt(this.value,10)||0))"
+                    class="w-full mt-0.5 bg-slate-950 border border-slate-700 rounded px-1 py-1 text-center font-mono text-sky-200" />
+                </div>
+              </div>
+
+              <div class="grid grid-cols-6 gap-2 bg-slate-900 p-3 rounded-xl border border-slate-800 text-center font-mono">
+                ${['str', 'dex', 'int', 'cha', 'per', 'lck'].map(st => `
+                  <div class="bg-slate-950 border border-slate-800 rounded p-1.5">
+                    <label class="block text-[10px] text-amber-300 uppercase">${st}</label>
+                    <input type="number" ${appMode === 'play' ? 'disabled' : ''} value="${ent.stats?.[st] ?? 10}" onchange="updateAllyBaseStat('${ent.id}','${st}',this.value)"
+                      class="w-full mt-1 bg-slate-900 border border-slate-700 rounded text-center text-white font-bold py-0.5" />
+                  </div>
+                `).join('')}
+              </div>
+
+              ${renderStatusEditorBlockHTML('ally', ent)}
+
+              ${appMode === 'dm' ? `
+                <div class="bg-slate-900 p-3 rounded-xl border border-amber-500/35 space-y-2">
+                  <div class="flex items-center justify-between">
+                    <span class="font-bold text-amber-300">🎯 Ally Weaknesses (Gimmick Fights)</span>
+                    <button type="button" onclick="clearAllyWeaknesses('${ent.id}')" class="text-[10.5px] text-slate-400 hover:text-rose-300 font-bold">Clear All</button>
+                  </div>
+                  <div class="grid grid-cols-2 sm:grid-cols-7 gap-1.5">
+                    ${WEAPON_ELEMENTS.map(w => {
+                      const on = Boolean(ent.weaknesses?.[w.id]);
+                      return `<button type="button" onclick="toggleAllyWeakness('${ent.id}','${w.id}')"
+                        class="flex items-center gap-1 px-2 py-1 rounded border text-[10.5px] font-bold ${on ? 'bg-amber-500/20 border-amber-400 text-amber-100' : 'bg-slate-950 border-slate-800 text-slate-400'}">${w.svg}<span>${w.label}</span></button>`;
+                    }).join('')}
+                  </div>
+                </div>
+
+                <div class="bg-slate-900 p-3 rounded-xl border border-cyan-500/35 space-y-2">
+                  <div class="flex items-center justify-between">
+                    <span class="font-bold text-cyan-300">🛡️ Ally Resistances (Weapons, Elements &amp; Ailments)</span>
+                    <button type="button" onclick="clearAllyResistances('${ent.id}')" class="text-[10.5px] text-slate-400 hover:text-rose-300 font-bold">Clear All</button>
+                  </div>
+                  <div class="grid grid-cols-2 sm:grid-cols-7 gap-1.5">
+                    ${WEAPON_ELEMENTS.map(w => {
+                      const on = Boolean(ent.resistances?.[w.id]);
+                      return `<button type="button" onclick="toggleAllyResistance('${ent.id}','${w.id}')"
+                        class="flex items-center gap-1 px-2 py-1 rounded border text-[10.5px] font-bold ${on ? 'bg-cyan-950 border-cyan-400 text-cyan-100' : 'bg-slate-950 border-slate-800 text-slate-400'}">${w.svg}<span>${w.label}</span></button>`;
+                    }).join('')}
+                  </div>
+                  <div class="grid grid-cols-3 sm:grid-cols-5 gap-1.5 pt-1 border-t border-slate-800">
+                    ${RESISTABLE_AILMENTS.map(a => {
+                      const on = Boolean(ent.resistances?.[a.id]);
+                      return `<button type="button" onclick="toggleAllyResistance('${ent.id}','${a.id}')"
+                        class="flex items-center gap-1 px-2 py-1 rounded border text-[10.5px] font-bold ${on ? 'bg-cyan-950 border-cyan-400 text-cyan-100' : 'bg-slate-950 border-slate-800 text-slate-400'}"><span>${a.icon}</span><span>${a.label}</span></button>`;
+                    }).join('')}
+                  </div>
+                </div>
+              ` : ''}
+            </div>
+          `;
+        } else if (tab === 'equip') {
+          bodyHTML = `
+            <div class="space-y-1.5 max-h-[60vh] overflow-y-auto pr-1">
+              ${ALLY_EQUIP_SLOTS.map(slot => {
+                const it = ent.equipment?.[slot.key] || { name: '', pAtk: 0, eAtk: 0, pDef: 0, eDef: 0, acc: 0, eva: 0, spd: 0, crit: 0 };
+                return `
+                  <div class="bg-slate-900 border border-slate-800 rounded-lg p-2 space-y-1">
+                    <div class="flex items-center gap-2">
+                      <span class="w-20 text-[10px] font-extrabold uppercase ${slot.isWeapon ? 'text-amber-300' : 'text-sky-300'}">${slot.label}</span>
+                      <input type="text" value="${escapeHtml(it.name || '')}" placeholder="Empty..."
+                        onchange="updateAllyEquip('${ent.id}','${slot.key}','name',this.value)"
+                        class="flex-1 bg-slate-950 border border-slate-700 rounded px-2 py-0.5 text-white" />
+                    </div>
+                    <div class="grid grid-cols-4 sm:grid-cols-8 gap-1">
+                      ${['pAtk', 'eAtk', 'pDef', 'eDef', 'acc', 'eva', 'spd', 'crit'].map(p => `
+                        <div>
+                          <label class="block text-[8.5px] text-center text-slate-400 uppercase">${p}</label>
+                          <input type="number" value="${it[p] || 0}" onchange="updateAllyEquip('${ent.id}','${slot.key}','${p}',this.value)"
+                            class="w-full bg-slate-950 border border-slate-800 rounded text-center font-mono text-[10.5px] text-white py-0.5" />
+                        </div>
+                      `).join('')}
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          `;
+        } else {
+          bodyHTML = `
+            <div class="space-y-3">
+              <div class="flex items-center justify-between bg-slate-900 p-2.5 rounded-xl border border-amber-500/35 font-mono">
+                <span class="text-amber-300 font-bold">🍃 Leaves Purse</span>
+                <input type="number" min="0" value="${ent.leaves ?? 0}" onchange="updateAllyProp('${ent.id}','leaves',Math.max(0,parseInt(this.value,10)||0))"
+                  class="w-28 bg-slate-950 border border-slate-700 rounded px-2 py-0.5 text-right text-amber-200 font-bold" />
+              </div>
+              <div class="space-y-1.5 max-h-60 overflow-y-auto pr-1">
+                ${(ent.inventory || []).length === 0
+                  ? '<div class="text-slate-400 italic">No items carried.</div>'
+                  : ent.inventory.map(it => {
+                      const desc = it.notes || it.description || '';
+                      return `
+                        <div class="flex items-start justify-between gap-2 bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5">
+                          <div class="min-w-0">
+                            <div><strong class="text-white">${escapeHtml(it.name)}</strong> <span class="font-mono text-amber-300 ml-1">×${it.qty || 1}</span></div>
+                            ${desc ? `<div class="text-[10.5px] text-slate-400 mt-0.5">${escapeHtml(desc)}</div>` : ''}
+                          </div>
+                          <div class="flex items-center gap-1 shrink-0">
+                            <button type="button" onclick="adjustAllyInvQty('${ent.id}','${it.id}',-1)" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-rose-800 text-white font-mono text-[10px] font-bold">-1</button>
+                            <button type="button" onclick="adjustAllyInvQty('${ent.id}','${it.id}',1)" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-emerald-700 text-white font-mono text-[10px] font-bold">+1</button>
+                            <button type="button" onclick="removeAllyInvItem('${ent.id}','${it.id}')" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-rose-700 text-slate-300">✕</button>
+                          </div>
+                        </div>
+                      `;
+                    }).join('')}
+              </div>
+              <div class="grid grid-cols-12 gap-1.5 pt-2 border-t border-slate-800">
+                <input id="ally-inv-new-name" type="text" placeholder="Item Name" class="col-span-4 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-white" />
+                <input id="ally-inv-new-qty" type="number" min="1" value="1" class="col-span-2 bg-slate-900 border border-slate-700 rounded px-1 py-1 text-center font-mono text-amber-200" />
+                <input id="ally-inv-new-notes" type="text" placeholder="Description / Effect" class="col-span-4 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-white" />
+                <button type="button" onclick="addAllyInvItem('${ent.id}')" class="col-span-2 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold">+ Add</button>
+              </div>
+            </div>
+          `;
+        }
+
+        openModal(`
+          <div class="space-y-3 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+              <div class="flex items-center gap-2">
+                <h3 class="font-cinzel text-base font-extrabold text-amber-200">🛡️ ${escapeHtml(ent.name)}</h3>
+                <div class="flex items-center gap-1 bg-slate-900 p-0.5 rounded-lg border border-slate-800">
+                  ${[
+                    { id: 'skills', label: '✨ Skills' },
+                    { id: 'stats',  label: '📊 Stats & Statuses' },
+                    { id: 'equip',  label: '⚔️ Equipment' },
+                    { id: 'inv',    label: '🎒 Inventory' }
+                  ].map(t => `<button type="button" onclick="openCombatantSheetModal('ally','${ent.id}','${t.id}')" class="px-2 py-1 rounded text-[11px] font-bold ${tab === t.id ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'}">${t.label}</button>`).join('')}
+                </div>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <button type="button" onclick="exportCombatantJSON('ally','${ent.id}')" class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold">⬇ JSON</button>
+                <button type="button" onclick="closeModal()" class="px-3 py-1 rounded bg-slate-800 text-white font-bold">✕ Close</button>
+              </div>
+            </div>
+            ${bodyHTML}
+          </div>
+        `);
+        if (tab === 'stats') syncStatusInputMode('add');
+      } else {
+        // Enemy Sheet Modal
+        if (appMode === 'play') {
+          openModal(`
+            <div class="space-y-3 text-xs">
+              <div class="flex items-center justify-between border-b border-slate-800 pb-2">
+                <h3 class="font-cinzel text-base font-extrabold ${getEnemyHPNameClass(ent)}">💀 ${escapeHtml(ent.name)}</h3>
+                <button type="button" onclick="closeModal()" class="px-3 py-1 rounded bg-slate-800 text-white font-bold">✕ Close</button>
+              </div>
+              <div class="text-slate-300">Shields: <strong class="text-sky-300 font-mono">${ent.shields}/${ent.maxShields}</strong></div>
+              ${renderStatusPillsHTML(ent, 'enemy') || '<div class="text-slate-500 italic">No active status effects.</div>'}
+            </div>
+          `);
+          return;
+        }
+
+        const cs = ent.combatStats || {};
+        openModal(`
+          <div class="space-y-3 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+              <h3 class="font-cinzel text-base font-extrabold text-rose-300">💀 Enemy Sheet — ${escapeHtml(ent.name)}</h3>
+              <div class="flex items-center gap-1.5">
+                <label class="cursor-pointer px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-amber-200 font-bold">
+                  🖼️ Sprite<input type="file" accept="image/*" class="hidden" onchange="uploadEnemySprite(event,'${ent.id}')" />
+                </label>
+                <button type="button" onclick="exportCombatantJSON('enemy','${ent.id}')" class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold">⬇ JSON</button>
+                <button type="button" onclick="closeModal()" class="px-3 py-1 rounded bg-slate-800 text-white font-bold">✕ Close</button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 sm:grid-cols-12 gap-2 bg-slate-900 p-3 rounded-xl border border-slate-800">
+              <div class="sm:col-span-5">
+                <label class="block text-[10px] text-slate-400 font-bold">Enemy Name</label>
+                <input type="text" value="${escapeHtml(ent.name)}" onchange="updateEnemyProp('${ent.id}','name',this.value)" class="w-full mt-0.5 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-white font-bold" />
+              </div>
+              <div class="sm:col-span-2">
+                <label class="block text-[10px] text-rose-300 font-bold">Max HP</label>
+                <input type="number" min="1" value="${ent.maxHp}" onchange="updateEnemyProp('${ent.id}','maxHp',Math.max(1,parseInt(this.value,10)||60))" class="w-full mt-0.5 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-center font-mono text-white" />
+              </div>
+              <div class="sm:col-span-2">
+                <label class="block text-[10px] text-sky-300 font-bold">Max Shields</label>
+                <input type="number" min="0" value="${ent.maxShields}" onchange="updateEnemyProp('${ent.id}','maxShields',Math.max(0,parseInt(this.value,10)||0))" class="w-full mt-0.5 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-center font-mono text-sky-200" />
+              </div>
+              <div class="sm:col-span-2">
+                <label class="block text-[10px] text-amber-300 font-bold">Leaves</label>
+                <input type="number" min="0" value="${ent.leaves ?? 0}" onchange="updateEnemyProp('${ent.id}','leaves',Math.max(0,parseInt(this.value,10)||0))" class="w-full mt-0.5 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-center font-mono text-amber-200" />
+              </div>
+              <div class="sm:col-span-1">
+                <label class="block text-[10px] text-slate-400 font-bold">Color</label>
+                <input type="color" value="${ent.color || '#e11d48'}" onchange="updateEnemyProp('${ent.id}','color',this.value)" class="w-full mt-0.5 h-7 bg-slate-950 border border-slate-700 rounded cursor-pointer" />
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 sm:grid-cols-5 gap-1.5 bg-slate-900 p-3 rounded-xl border border-slate-800 text-center font-mono">
+              ${[
+                { k: 'pAtk', l: 'P.ATK' }, { k: 'eAtk', l: 'E.ATK' }, { k: 'pDef', l: 'P.DEF' }, { k: 'pDefWeak', l: 'P.DEF (Brk)' },
+                { k: 'eDef', l: 'E.DEF' }, { k: 'eDefWeak', l: 'E.DEF (Brk)' }, { k: 'acc', l: 'ACC' }, { k: 'eva', l: 'EVA' },
+                { k: 'crt', l: 'CRT' }, { k: 'spd', l: 'SPD' }
+              ].map(f => `
+                <div class="bg-slate-950 border border-slate-800 rounded p-1">
+                  <label class="block text-[9px] text-slate-400">${f.l}</label>
+                  <input type="number" value="${cs[f.k] ?? 0}" onchange="updateEnemyCombatStat('${ent.id}','${f.k}',this.value)" class="w-full mt-0.5 bg-slate-900 border border-slate-700 rounded text-center text-white font-bold py-0.5" />
+                </div>
+              `).join('')}
+            </div>
+
+            ${renderStatusEditorBlockHTML('enemy', ent)}
+
+            <div class="bg-slate-900 p-3 rounded-xl border border-amber-500/35 space-y-2">
+              <div class="font-bold text-amber-300">🎯 Enemy Weaknesses (Click to toggle • 👁/? Reveal • 🔒 Shield Lock)</div>
+              <div class="grid grid-cols-2 sm:grid-cols-7 gap-1.5">
+                ${WEAPON_ELEMENTS.map(w => {
+                  const on = Boolean(ent.weaknesses?.[w.id]);
+                  const rev = Boolean(ent.revealed?.[w.id]);
+                  const locked = Boolean(ent.lockedWeaknesses?.[w.id]);
+                  return `
+                    <div class="flex items-center justify-between px-1.5 py-1 rounded border text-[10.5px] ${on ? (locked ? 'bg-slate-900 border-rose-400/70 text-slate-300' : 'bg-amber-500/20 border-amber-400 text-amber-100') : 'bg-slate-950 border-slate-800 text-slate-400'}">
+                      <button type="button" onclick="toggleEnemySheetWeakness('${ent.id}','${w.id}')" class="flex items-center gap-1 font-bold truncate">${w.svg}<span>${w.label}</span></button>
+                      ${on ? `
+                        <div class="flex items-center gap-0.5 shrink-0">
+                          <button type="button" onclick="toggleEnemySheetWeaknessLock('${ent.id}','${w.id}')" title="Toggle Shield Lock on ${w.label}" class="px-1 rounded text-[9px] font-bold ${locked ? 'bg-rose-700 text-white' : 'bg-slate-800 text-slate-400'}">🔒</button>
+                          <button type="button" onclick="toggleEnemySheetReveal('${ent.id}','${w.id}')" title="Toggle Reveal in Play Mode" class="px-1 rounded text-[9px] font-bold ${rev ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300'}">${rev ? '👁' : '?'}</button>
+                        </div>
+                      ` : ''}
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+
+            <div class="bg-slate-900 p-3 rounded-xl border border-cyan-500/35 space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="font-bold text-cyan-300">🛡️ Enemy Resistances (Click 👁/? to Reveal in Play Mode)</span>
+                <button type="button" onclick="clearEnemyResistances('${ent.id}')" class="text-[10.5px] text-slate-400 hover:text-rose-300 font-bold">Clear All</button>
+              </div>
+              <div class="grid grid-cols-2 sm:grid-cols-7 gap-1.5">
+                ${WEAPON_ELEMENTS.map(w => {
+                  const on = Boolean(ent.resistances?.[w.id]);
+                  const rev = Boolean(ent.revealedResistances?.[w.id]);
+                  return `
+                    <div class="flex items-center justify-between px-1.5 py-1 rounded border text-[10.5px] ${on ? 'bg-cyan-950 border-cyan-400 text-cyan-100' : 'bg-slate-950 border-slate-800 text-slate-400'}">
+                      <button type="button" onclick="toggleEnemySheetResistance('${ent.id}','${w.id}')" class="flex items-center gap-1 font-bold truncate">${w.svg}<span>${w.label}</span></button>
+                      ${on ? `<button type="button" onclick="toggleEnemySheetResistanceReveal('${ent.id}','${w.id}')" class="px-1 rounded text-[9px] font-bold ${rev ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300'}">${rev ? '👁' : '?'}</button>` : ''}
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+              <div class="grid grid-cols-2 sm:grid-cols-5 gap-1.5 pt-1 border-t border-slate-800">
+                ${RESISTABLE_AILMENTS.map(a => {
+                  const on = Boolean(ent.resistances?.[a.id]);
+                  const rev = Boolean(ent.revealedResistances?.[a.id]);
+                  return `
+                    <div class="flex items-center justify-between px-1.5 py-1 rounded border text-[10.5px] ${on ? 'bg-cyan-950 border-cyan-400 text-cyan-100' : 'bg-slate-950 border-slate-800 text-slate-400'}">
+                      <button type="button" onclick="toggleEnemySheetResistance('${ent.id}','${a.id}')" class="flex items-center gap-1 font-bold truncate"><span>${a.icon}</span><span>${a.label}</span></button>
+                      ${on ? `<button type="button" onclick="toggleEnemySheetResistanceReveal('${ent.id}','${a.id}')" class="px-1 rounded text-[9px] font-bold ${rev ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300'}">${rev ? '👁' : '?'}</button>` : ''}
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+
+            <div class="bg-slate-900 p-3 rounded-xl border border-slate-800 space-y-2">
+              <div class="font-bold text-rose-300">⚔️ Enemy Attacks &amp; Abilities (${(ent.skills || []).length})</div>
+              <div class="space-y-1">
+                ${(ent.skills || []).map(sk => `
+                  <div class="flex items-center justify-between bg-slate-950 border border-slate-800 rounded px-2.5 py-1">
+                    <div><strong class="text-rose-200">${escapeHtml(sk.name)}</strong> <span class="text-slate-400 ml-1">${escapeHtml(sk.details || '')}</span></div>
+                    <button type="button" onclick="removeEnemySheetSkill('${ent.id}','${sk.id}')" class="px-1.5 rounded bg-slate-800 hover:bg-rose-700 text-slate-300">✕</button>
+                  </div>
+                `).join('')}
+              </div>
+              <div class="grid grid-cols-12 gap-1.5 pt-1 border-t border-slate-800">
+                <input id="en-sh-sk-name" type="text" placeholder="Attack Name" class="col-span-5 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-white" />
+                <input id="en-sh-sk-det" type="text" placeholder="Damage / Effect" class="col-span-5 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-white" />
+                <button type="button" onclick="addEnemySheetSkill('${ent.id}')" class="col-span-2 rounded bg-rose-700 hover:bg-rose-600 text-white font-bold">+ Add</button>
+              </div>
+            </div>
+          </div>
+        `);
+        syncStatusInputMode('add');
+      }
+    }
+
+    // --- Sheet Mutators ---
+    function castTravelerSkill(allyId, skillName, spCost) {
+      const a = state.allies.find(x => x.id === allyId);
+      if (!a) return;
+      const effSpCost = getEffectiveSkillSpCost(a, spCost);
+      if (hasStatus(a, 'terror') && skillCastBpChoice > 0) {
+        notify(`😱 ${a.name} is afflicted with Terror and cannot spend BP!`, 'rose');
+        return;
+      }
+      if (a.sp < effSpCost || (a.bp || 0) < skillCastBpChoice) {
+        notify('Not enough SP or BP!', 'rose');
+        return;
+      }
+      a.sp -= effSpCost;
+      a.bp -= skillCastBpChoice;
+      const spentBp = skillCastBpChoice;
+      skillCastBpChoice = 0;
+      persistState();
+      renderPartyAndEnemies();
+      renderActiveSheetModal();
+      notify(`✨ ${a.name} cast ${skillName}! (-${effSpCost} SP${spentBp ? `, -${spentBp} BP` : ''})`, 'emerald');
+    }
+
+    function openTeamStatusModal(kind) {
+      if (appMode !== 'dm') return;
+      const isAlly = kind === 'ally';
+      const list = isAlly ? state.allies : state.enemies;
+      const livingCount = list.filter(x => x.hp > 0).length;
+      const teamLabel = isAlly ? 'Party (Allies)' : 'Enemies';
+
+      openModal(`
+        <div class="space-y-4 text-xs">
+          <div class="flex items-center justify-between border-b border-slate-800 pb-2">
+            <div>
+              <h3 class="font-cinzel text-base font-extrabold ${isAlly ? 'text-sky-300' : 'text-rose-300'}">✨ AoE Team Status — All ${teamLabel}</h3>
+              <p class="text-[11px] text-slate-400">Apply a buff, debuff, enchantment, stack, or ailment to all living ${teamLabel.toLowerCase()} (${livingCount} active). Re-applying extends turns &amp; keeps the higher level!</p>
+            </div>
+            <button type="button" onclick="closeModal()" class="px-3 py-1 rounded bg-slate-800 text-white font-bold">✕ Close</button>
+          </div>
+
+          <div class="bg-slate-900 p-3.5 rounded-xl border border-purple-500/40 space-y-3">
+            <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+              <div class="sm:col-span-6">
+                <label class="block text-[10px] font-bold text-slate-400 mb-1">Status Effect</label>
+                <select id="team-st-id" onchange="syncStatusInputMode('team')" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-bold">
+                  ${STATUS_CATALOG.map(s => `<option value="${s.id}">${s.icon} ${escapeHtml(s.label)}${s.stackable ? ' [Stacks]' : ''}</option>`).join('')}
+                </select>
+              </div>
+              <div class="sm:col-span-2">
+                <label class="block text-[10px] font-bold text-amber-300 mb-1">Level</label>
+                <select id="team-st-lv" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 font-mono text-amber-200 font-bold">
+                  ${[1, 2, 3, 4, 5].map(lv => `<option value="${lv}">Lv.${lv}</option>`).join('')}
+                </select>
+              </div>
+              <div class="sm:col-span-2">
+                <label id="team-st-num-label" class="block text-[10px] font-bold text-sky-300 mb-1">Turns</label>
+                <input id="team-st-turns" type="number" min="1" value="3" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-center font-mono text-sky-200 font-bold" />
+              </div>
+              <div class="sm:col-span-2 flex items-center justify-center pb-1.5">
+                <label class="flex items-center gap-1.5 cursor-pointer text-purple-200 font-bold">
+                  <input id="team-st-indef" type="checkbox" class="accent-purple-500" />
+                  <span>∞ Indef.</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800">
+              <label class="flex items-center gap-1.5 text-slate-300 cursor-pointer">
+                <input id="team-st-include-downed" type="checkbox" class="accent-amber-500" />
+                <span>Also include Downed / Defeated (0 HP)</span>
+              </label>
+              <button type="button" onclick="applyStatusEffectToTeam('${kind}')"
+                class="px-4 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-extrabold shadow">
+                ✨ Apply to All ${teamLabel}
+              </button>
+            </div>
+          </div>
+        </div>
+      `);
+      syncStatusInputMode('team');
+    }
+
+    function applyStatusEffectToTeam(kind) {
+      if (appMode !== 'dm') return;
+      const stId = document.getElementById('team-st-id')?.value;
+      const level = Math.max(1, Math.min(5, parseInt(document.getElementById('team-st-lv')?.value, 10) || 1));
+      const numVal = Math.max(1, parseInt(document.getElementById('team-st-turns')?.value, 10) || 1);
+      const indefinite = Boolean(document.getElementById('team-st-indef')?.checked);
+      const includeDowned = Boolean(document.getElementById('team-st-include-downed')?.checked);
+      if (!stId) return;
+
+      const list = kind === 'ally' ? state.allies : state.enemies;
+      let count = 0;
+      let blockedCount = 0;
+      list.forEach(ent => {
+        if (!includeDowned && ent.hp <= 0) return;
+        const res = applyOrMergeStatusEffect(ent, { id: stId, level, turns: numVal, stacks: numVal, indefinite });
+        if (res?.blocked === 'blighted') blockedCount++;
+        else count++;
+      });
+
+      const def = STATUS_CATALOG.find(c => c.id === stId);
+      persistState();
+      closeModal();
+      renderAll();
+      notify(`✨ Applied ${def ? def.label : stId} to ${count} ${kind === 'ally' ? 'Ally(ies)' : 'Enemy(ies)'}!` + (blockedCount ? ` (${blockedCount} blocked by ☣️ Blighted)` : ''), count > 0 ? 'emerald' : 'amber');
+    }
+
+    function renderStatusEditorBlockHTML(kind, ent) {
+      return `
+        <div class="bg-slate-900 p-3 rounded-xl border border-purple-500/35 space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-1">
+            <span class="font-bold text-purple-300">✨ Active Status Effects</span>
+            <span class="text-[10px] text-slate-400">Re-applying timed statuses extends turns &amp; keeps higher Lv • Stack statuses use −/+</span>
+          </div>
+          ${renderStatusPillsHTML(ent, kind) || '<div class="text-slate-500 italic">No active status effects.</div>'}
+          ${appMode === 'dm' ? `
+            <div class="grid grid-cols-1 sm:grid-cols-12 gap-1.5 pt-2 border-t border-slate-800 items-end">
+              <div class="sm:col-span-5">
+                <label class="block text-[9.5px] font-bold text-slate-400 mb-0.5">Status</label>
+                <select id="add-st-id" onchange="syncStatusInputMode('add')" class="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-white font-bold">
+                  ${STATUS_CATALOG.map(s => `<option value="${s.id}">${s.icon} ${escapeHtml(s.label)}${s.stackable ? ' [Stacks]' : ''}</option>`).join('')}
+                </select>
+              </div>
+              <div class="sm:col-span-2">
+                <label class="block text-[9.5px] font-bold text-amber-300 mb-0.5">Level</label>
+                <select id="add-st-lv" class="w-full bg-slate-950 border border-slate-700 rounded px-1.5 py-1 font-mono text-amber-200 font-bold">
+                  ${[1, 2, 3, 4, 5].map(lv => `<option value="${lv}">Lv.${lv}</option>`).join('')}
+                </select>
+              </div>
+              <div class="sm:col-span-2">
+                <label id="add-st-num-label" class="block text-[9.5px] font-bold text-sky-300 mb-0.5">Turns</label>
+                <input id="add-st-turns" type="number" min="1" value="3" class="w-full bg-slate-950 border border-slate-700 rounded px-1.5 py-1 text-center font-mono text-sky-200 font-bold" />
+              </div>
+              <div class="sm:col-span-1 flex items-center justify-center pb-1">
+                <label class="flex items-center gap-1 text-[10.5px] text-purple-200 cursor-pointer" title="Indefinite Duration">
+                  <input id="add-st-indef" type="checkbox" class="accent-purple-500" />∞
+                </label>
+              </div>
+              <button type="button" onclick="addStatusEffect('${kind}','${ent.id}')" class="sm:col-span-2 py-1 rounded bg-purple-600 hover:bg-purple-500 text-white font-extrabold">+ Apply</button>
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    function addStatusEffect(kind, id) {
+      if (appMode !== 'dm') return;
+      const ent = (kind === 'ally' ? state.allies : state.enemies).find(x => x.id === id);
+      const stId = document.getElementById('add-st-id')?.value;
+      const level = Math.max(1, Math.min(5, parseInt(document.getElementById('add-st-lv')?.value, 10) || 1));
+      const numVal = Math.max(1, parseInt(document.getElementById('add-st-turns')?.value, 10) || 1);
+      const indefinite = Boolean(document.getElementById('add-st-indef')?.checked);
+      if (!ent || !stId) return;
+      const res = applyOrMergeStatusEffect(ent, { id: stId, level, turns: numVal, stacks: numVal, indefinite });
+      if (res?.blocked === 'blighted') {
+        notify(`☣️ ${ent.name} is Blighted and cannot be granted Positive Status Effects!`, 'rose');
+        return;
+      }
+      persistState();
+      renderAll();
+      if (activeSheetModal && activeSheetModal.id === id) renderActiveSheetModal();
+      else openQuickStatusModal(kind, id);
+    }
+
+    function removeStatusEffect(kind, id, idx) {
+      if (appMode !== 'dm') return;
+      const ent = (kind === 'ally' ? state.allies : state.enemies).find(x => x.id === id);
+      if (!ent || !Array.isArray(ent.statusEffects)) return;
+      ent.statusEffects.splice(idx, 1);
+      persistState();
+      renderAll();
+      if (activeSheetModal && activeSheetModal.id === id) renderActiveSheetModal();
+      else if (activeQuickStatusTarget && activeQuickStatusTarget.id === id && !document.getElementById('modal-backdrop')?.classList.contains('hidden')) {
+        openQuickStatusModal(kind, id);
+      }
+    }
+
+    function updateAllyProp(allyId, prop, val) {
+      const a = state.allies.find(x => x.id === allyId);
+      if (!a) return;
+      a[prop] = val;
+      if (prop === 'maxShields') a.shields = Math.min(a.shields || val, val);
+      if (['job', 'jobLevel', 'secondaryJob', 'secondaryJobLevel'].includes(prop)) {
+        const calc = calculateAllyBaseCombatStats(a);
+        a.maxHp = calc.maxHp; a.hp = Math.min(a.hp, a.maxHp);
+        a.maxSp = calc.maxSp; a.sp = Math.min(a.sp, a.maxSp);
+      }
+      persistState();
+      renderAll();
+      renderActiveSheetModal();
+    }
+
+    function updateAllyBaseStat(allyId, statKey, val) {
+      const a = state.allies.find(x => x.id === allyId);
+      if (!a) return;
+      a.stats[statKey] = parseInt(val, 10) || 0;
+      const calc = calculateAllyBaseCombatStats(a);
+      a.maxHp = calc.maxHp; a.hp = Math.min(a.hp, a.maxHp);
+      a.maxSp = calc.maxSp; a.sp = Math.min(a.sp, a.maxSp);
+      persistState();
+      renderAll();
+    }
+
+    function updateAllyEquip(allyId, slotKey, prop, val) {
+      const a = state.allies.find(x => x.id === allyId);
+      if (!a) return;
+      if (!a.equipment[slotKey]) a.equipment[slotKey] = { name: '', pAtk: 0, eAtk: 0, pDef: 0, eDef: 0, acc: 0, eva: 0, spd: 0, crit: 0 };
+      a.equipment[slotKey][prop] = prop === 'name' ? val : (parseInt(val, 10) || 0);
+      persistState();
+      renderAll();
+    }
+
+    function toggleAllyWeakness(allyId, wId) {
+      if (appMode !== 'dm') return;
+      const a = state.allies.find(x => x.id === allyId);
+      if (!a) return;
+      if (!a.weaknesses) a.weaknesses = {};
+      if (a.weaknesses[wId]) delete a.weaknesses[wId];
+      else a.weaknesses[wId] = true;
+      persistState();
+      renderAll();
+      renderActiveSheetModal();
+    }
+
+    function clearAllyWeaknesses(allyId) {
+      if (appMode !== 'dm') return;
+      const a = state.allies.find(x => x.id === allyId);
+      if (!a) return;
+      a.weaknesses = {};
+      persistState();
+      renderAll();
+      renderActiveSheetModal();
+    }
+
+    function toggleAllyResistance(allyId, resId) {
+      if (appMode !== 'dm') return;
+      const a = state.allies.find(x => x.id === allyId);
+      if (!a) return;
+      if (!a.resistances) a.resistances = {};
+      if (a.resistances[resId]) delete a.resistances[resId];
+      else a.resistances[resId] = true;
+      persistState();
+      renderAll();
+      renderActiveSheetModal();
+    }
+
+    function clearAllyResistances(allyId) {
+      if (appMode !== 'dm') return;
+      const a = state.allies.find(x => x.id === allyId);
+      if (!a) return;
+      a.resistances = {};
+      persistState();
+      renderAll();
+      renderActiveSheetModal();
+    }
+
+    function addAllySheetSkill(allyId) {
+      const a = state.allies.find(x => x.id === allyId);
+      const name = (document.getElementById('ally-sh-sk-name')?.value || '').trim();
+      if (!a || !name) return;
+      a.customSkills.push({
+        id: 'csk_' + Date.now().toString(36),
+        name,
+        spCost: Math.max(0, parseInt(document.getElementById('ally-sh-sk-sp')?.value, 10) || 0),
+        damageTypes: [],
+        details: (document.getElementById('ally-sh-sk-det')?.value || '').trim() || '—'
+      });
+      persistState();
+      renderActiveSheetModal();
+    }
+
+    function removeAllySheetSkill(allyId, skId) {
+      const a = state.allies.find(x => x.id === allyId);
+      if (!a) return;
+      a.customSkills = (a.customSkills || []).filter(s => String(s.id) !== String(skId));
+      persistState();
+      renderActiveSheetModal();
+    }
+
+    function addAllyInvItem(allyId) {
+      const a = state.allies.find(x => x.id === allyId);
+      const name = (document.getElementById('ally-inv-new-name')?.value || '').trim();
+      if (!a || !name) return;
+      const qty = Math.max(1, parseInt(document.getElementById('ally-inv-new-qty')?.value, 10) || 1);
+      const notes = (document.getElementById('ally-inv-new-notes')?.value || '').trim();
+      const ex = (a.inventory || []).find(i => String(i.name || '').toLowerCase() === name.toLowerCase());
+      if (ex) { ex.qty = (ex.qty || 1) + qty; if (notes) ex.notes = notes; }
+      else a.inventory.push({ id: 'inv_' + Date.now().toString(36), name, qty, notes });
+      persistState();
+      renderActiveSheetModal();
+    }
+
+    function adjustAllyInvQty(allyId, itemId, delta) {
+      const a = state.allies.find(x => x.id === allyId);
+      if (!a || !Array.isArray(a.inventory)) return;
+      const idx = a.inventory.findIndex(i => i.id === itemId);
+      if (idx === -1) return;
+      const next = (a.inventory[idx].qty || 1) + delta;
+      if (next <= 0) a.inventory.splice(idx, 1);
+      else a.inventory[idx].qty = next;
+      persistState();
+      renderActiveSheetModal();
+    }
+
+    function removeAllyInvItem(allyId, itemId) {
+      const a = state.allies.find(x => x.id === allyId);
+      if (!a) return;
+      a.inventory = (a.inventory || []).filter(i => i.id !== itemId);
+      persistState();
+      renderActiveSheetModal();
+    }
+
+    function updateEnemyProp(enemyId, prop, val) {
+      const e = state.enemies.find(x => x.id === enemyId);
+      if (!e) return;
+      e[prop] = val;
+      if (prop === 'maxHp') e.hp = Math.min(e.hp, val);
+      if (prop === 'maxShields') e.shields = Math.min(e.shields, val);
+      persistState();
+      renderAll();
+    }
+
+    function updateEnemyCombatStat(enemyId, key, val) {
+      const e = state.enemies.find(x => x.id === enemyId);
+      if (!e) return;
+      e.combatStats[key] = parseInt(val, 10) || 0;
+      persistState();
+      renderAll();
+    }
+
+    function uploadEnemySprite(event, enemyId) {
+      const file = event.target.files?.[0];
+      const e = state.enemies.find(x => x.id === enemyId);
+      if (!file || !e) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        e.customImage = ev.target.result;
+        persistState();
+        renderAll();
+        notify('Uploaded custom enemy sprite!', 'emerald');
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function toggleEnemySheetWeakness(enemyId, wId) {
+      const e = state.enemies.find(x => x.id === enemyId);
+      if (!e) return;
+      if (e.weaknesses[wId]) {
+        delete e.weaknesses[wId];
+        delete e.revealed[wId];
+        if (e.lockedWeaknesses) delete e.lockedWeaknesses[wId];
+      } else {
+        e.weaknesses[wId] = true;
+        e.revealed[wId] = false;
+      }
+      persistState();
+      renderAll();
+      renderActiveSheetModal();
+    }
+
+    function toggleEnemySheetWeaknessLock(enemyId, wId) {
+      const e = state.enemies.find(x => x.id === enemyId);
+      if (!e) return;
+      if (!e.lockedWeaknesses) e.lockedWeaknesses = {};
+      e.lockedWeaknesses[wId] = !e.lockedWeaknesses[wId];
+      persistState();
+      renderAll();
+      renderActiveSheetModal();
+    }
+
+    function toggleEnemySheetReveal(enemyId, wId) {
+      const e = state.enemies.find(x => x.id === enemyId);
+      if (!e) return;
+      e.revealed[wId] = !e.revealed[wId];
+      persistState();
+      renderAll();
+      renderActiveSheetModal();
+    }
+
+    function toggleEnemySheetResistance(enemyId, resId) {
+      const e = state.enemies.find(x => x.id === enemyId);
+      if (!e) return;
+      if (!e.resistances) e.resistances = {};
+      if (!e.revealedResistances) e.revealedResistances = {};
+      if (e.resistances[resId]) { delete e.resistances[resId]; delete e.revealedResistances[resId]; }
+      else { e.resistances[resId] = true; e.revealedResistances[resId] = false; }
+      persistState();
+      renderAll();
+      renderActiveSheetModal();
+    }
+
+    function toggleEnemySheetResistanceReveal(enemyId, resId) {
+      const e = state.enemies.find(x => x.id === enemyId);
+      if (!e) return;
+      if (!e.revealedResistances) e.revealedResistances = {};
+      e.revealedResistances[resId] = !e.revealedResistances[resId];
+      persistState();
+      renderAll();
+      renderActiveSheetModal();
+    }
+
+    function clearEnemyResistances(enemyId) {
+      if (appMode !== 'dm') return;
+      const e = state.enemies.find(x => x.id === enemyId);
+      if (!e) return;
+      e.resistances = {};
+      e.revealedResistances = {};
+      persistState();
+      renderAll();
+      renderActiveSheetModal();
+    }
+
+    function addEnemySheetSkill(enemyId) {
+      const e = state.enemies.find(x => x.id === enemyId);
+      const name = (document.getElementById('en-sh-sk-name')?.value || '').trim();
+      if (!e || !name) return;
+      e.skills.push({
+        id: 'esk_' + Date.now().toString(36),
+        name,
+        details: (document.getElementById('en-sh-sk-det')?.value || '').trim() || '—'
+      });
+      persistState();
+      renderActiveSheetModal();
+    }
+
+    function removeEnemySheetSkill(enemyId, skId) {
+      const e = state.enemies.find(x => x.id === enemyId);
+      if (!e) return;
+      e.skills = (e.skills || []).filter(s => s.id !== skId);
+      persistState();
+      renderActiveSheetModal();
+    }
+
+    // =========================================================================
+    // IMPORT / EXPORT SHEETS, MAPS & JOB LIBRARY
+    // =========================================================================
+    function importSheetJSONToBattle(event) {
+      const files = Array.from(event.target.files || []);
+      event.target.value = '';
+      files.forEach(file => {
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          try {
+            const parsed = JSON.parse(ev.target.result);
+            if (parsed.schema === 'octopath_job_library_v1' || (!parsed.character && !parsed.sheetType && parsed.jobs)) {
+              state.jobLibrary = { ...(state.jobLibrary || {}), ...(parsed.jobs || parsed) };
+              try { localStorage.setItem(JOB_LIBRARY_STORAGE_KEY, JSON.stringify(getJobsMap())); } catch (err) {}
+              persistState();
+              renderAll();
+              notify('Imported Job Library JSON!', 'emerald');
+              return;
+            }
+            if (parsed.schema === 'octopath_battlefield_layout_v1' || parsed.layout) {
+              const lay = parsed.layout || parsed;
+              state = normalizeBattleState({ ...state, ...lay });
+              persistState();
+              renderAll();
+              notify('Loaded Battle Map Layout!', 'emerald');
+              return;
+            }
+            const c = parsed.character || parsed;
+            const isEnemy = parsed.sheetType === 'enemy' || (c.maxShields !== undefined && !c.job);
+            if (parsed.customJobMeta) {
+              state.jobLibrary = { ...(state.jobLibrary || {}), ...parsed.customJobMeta };
+            }
+            if (isEnemy) {
+              state.enemies.push(normalizeBattleState({ enemies: [{ ...c, id: 'enemy_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 4), x: 4, y: Math.min(9, state.enemies.length * 2) }] }).enemies[0]);
+            } else {
+              const normAlly = normalizeBattleState({ allies: [{ ...c, id: 'ally_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 4), x: 15, y: Math.min(9, state.allies.length * 2) }] }).allies[0];
+              if (!normAlly.customSkills.length && Array.isArray(c.skills)) {
+                normAlly.customSkills = c.skills.filter(s => !s.isStandard);
+              }
+              state.allies.push(normAlly);
+            }
+            persistState();
+            renderAll();
+            notify(`Imported "${c.name || 'Combatant'}" onto the battlefield!`, 'emerald');
+          } catch (err) {
+            notify('Invalid JSON file.', 'rose');
+          }
+        };
+        reader.readAsText(file);
+      });
+    }
+
+    function exportCombatantJSON(kind, id) {
+      const ent = (kind === 'ally' ? state.allies : state.enemies).find(x => x.id === id);
+      if (!ent) return;
+      const slug = `octopath_${kind}_${String(ent.name || 'unit').toLowerCase().replace(/[^a-z0-9]+/g, '_')}`;
+      downloadJSON({ schema: 'octopath_character_sheet_v1', sheetType: kind, exportedAt: new Date().toISOString(), character: ent }, slug);
+      notify(`Exported ${slug}.json!`, 'emerald');
+    }
+
+    function openBattleMapsModal() {
+      openModal(`
+        <div class="space-y-4 text-xs">
+          <div class="flex items-center justify-between border-b border-slate-800 pb-2">
+            <h3 class="font-cinzel text-base font-extrabold text-amber-300">🗺️ Battle Map &amp; Layout Manager</h3>
+            <button type="button" onclick="closeModal()" class="px-3 py-1 rounded bg-slate-800 text-white font-bold">✕ Close</button>
+          </div>
+          <div class="bg-slate-900 p-3.5 rounded-xl border border-slate-800 space-y-3">
+            <div class="flex flex-wrap items-center gap-2">
+              <input id="map-name-input" type="text" value="${escapeHtml(state.mapName || '')}" placeholder="Battle Map Name..."
+                onchange="state.mapName=this.value; persistState(); renderTacticalGrid();"
+                class="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-bold" />
+              <label class="cursor-pointer px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-600 text-white font-bold">
+                🖼️ Upload Map BG<input type="file" accept="image/*" class="hidden" onchange="uploadBattleMapBg(event)" />
+              </label>
+              ${state.gridBgImage ? `<button type="button" onclick="state.gridBgImage=''; persistState(); renderTacticalGrid(); openBattleMapsModal();" class="px-2.5 py-1.5 rounded-lg bg-rose-900 text-rose-100 font-bold">Clear BG</button>` : ''}
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" onclick="exportBattleMapJSON()" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold">⬇ Export Full Battlefield JSON</button>
+            </div>
+          </div>
+        </div>
+      `);
+    }
+
+    function uploadBattleMapBg(event) {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        state.gridBgImage = ev.target.result;
+        persistState();
+        renderTacticalGrid();
+        openBattleMapsModal();
+        notify('Updated Battle Map background!', 'emerald');
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function exportBattleMapJSON() {
+      const slug = 'octopath_battlefield_' + String(state.mapName || 'arena').toLowerCase().replace(/[^a-z0-9]+/g, '_');
+      downloadJSON({ schema: 'octopath_battlefield_layout_v1', name: state.mapName, exportedAt: new Date().toISOString(), layout: state }, slug);
+      notify(`Exported ${slug}.json!`, 'emerald');
+    }
+
+    function openJobLibraryModal() {
+      const jobs = Object.values(getJobsMap()).filter(j => j.id !== 'none');
+      openModal(`
+        <div class="space-y-4 text-xs">
+          <div class="flex items-center justify-between border-b border-slate-800 pb-2">
+            <h3 class="font-cinzel text-base font-extrabold text-sky-300">📚 Loaded Job Library (${jobs.length} Classes)</h3>
+            <button type="button" onclick="closeModal()" class="px-3 py-1 rounded bg-slate-800 text-white font-bold">✕ Close</button>
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-80 overflow-y-auto">
+            ${jobs.map(j => `
+              <div class="bg-slate-900 border border-slate-800 rounded-xl p-2.5">
+                <strong class="text-amber-200">${escapeHtml(j.label)}</strong>
+                <div class="font-mono text-[10.5px] text-slate-400">+${j.hpPerLv || 0} HP/Lv • +${j.spPerLv || 0} SP/Lv</div>
+                <div class="text-[10px] text-sky-300 mt-0.5">${(j.weapons || []).join(', ') || 'None'}</div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `);
+    }
+
+    // =========================================================================
+    // DUAL-CHANNEL ROOM SYNC (BROADCAST + WSS MQTT RELAY) & CHRONICLER LINK
+    // =========================================================================
+    const CLIENT_ID = 'bs_' + Math.random().toString(36).slice(2, 10);
+    const roomBC = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('octopath_battle_room_v3') : null;
+    const chroniclerBC = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('octopath_chronicler_battle_link_v1') : null;
+
+    function generateOctoCode() {
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      let out = 'OCTO-';
+      for (let i = 0; i < 4; i++) out += chars[Math.floor(Math.random() * chars.length)];
+      return out;
+    }
+
+    function normalizeOctoCode(raw) {
+      const clean = String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (!clean) return generateOctoCode();
+      return clean.startsWith('OCTO') ? `OCTO-${clean.slice(4, 8)}` : `OCTO-${clean.slice(0, 4)}`;
+    }
+
+    let roomCode = _urlParams.get('room')
+      ? normalizeOctoCode(_urlParams.get('room'))
+      : (_suiteCfg.roomCode ? normalizeOctoCode(_suiteCfg.roomCode) : (localStorage.getItem('octopath_room_code') || generateOctoCode()));
+    localStorage.setItem('octopath_room_code', roomCode);
+    let mqttClient = null;
+    let mqttConnected = false;
+    let syncSeq = 0;
+    let lastAppliedSeq = 0;
+    let syncLogLines = [];
+
+    function logSync(msg) {
+      const ts = new Date().toTimeString().slice(0, 8);
+      syncLogLines.unshift(`[${ts}] ${msg}`);
+      if (syncLogLines.length > 30) syncLogLines.pop();
+      const box = document.getElementById('live-sync-log');
+      if (box) box.textContent = syncLogLines.join('\n');
+    }
+
+    function updateRoomBadge() {
+      const badge = document.getElementById('room-sync-badge');
+      if (badge) badge.textContent = mqttConnected ? `🟢 ${roomCode}` : `📡 ${roomCode}`;
+    }
+
+    function buildLightweightStatePacket() {
+      const copy = JSON.parse(JSON.stringify(state));
+      // Strip heavy base64 strings from fast sync packets to keep MQTT/WebRTC instant
+      if (copy.gridBgImage && copy.gridBgImage.length > 20000) copy.gridBgImage = '';
+      (copy.enemies || []).forEach(e => {
+        if (e.customImage && e.customImage.length > 20000) e.customImage = '';
+      });
+      return copy;
+    }
+
+    function broadcastStateSync() {
+      syncSeq++;
+      const pkt = { type: 'STATE_SYNC', sender: CLIENT_ID, roomCode, seq: syncSeq, state: buildLightweightStatePacket() };
+      if (roomBC) { try { roomBC.postMessage(pkt); } catch (e) {} }
+      if (mqttClient && mqttConnected) {
+        try { mqttClient.publish(`octopath_ttrpg_room/${roomCode}`, JSON.stringify(pkt), { qos: 0 }); } catch (e) {}
+      }
+      // Also push Ally updates back to Chronicler if in DM mode
+      if (appMode === 'dm' && chroniclerBC) {
+        try { chroniclerBC.postMessage({ type: 'BATTLE_ALLY_TO_CHRONICLER', sender: CLIENT_ID, roomCode, allies: state.allies }); } catch (e) {}
+      }
+    }
+
+    function handleIncomingSyncPacket(pkt) {
+      if (!pkt || pkt.sender === CLIENT_ID || pkt.roomCode !== roomCode) return;
+      if (pkt.type === 'REQUEST_STATE' && appMode === 'dm') {
+        broadcastStateSync();
+        logSync('Sent current battlefield state to Play Mode peer.');
+        return;
+      }
+      if (pkt.type === 'STATE_SYNC' && pkt.state) {
+        if (pkt.seq && pkt.seq === lastAppliedSeq) return;
+        lastAppliedSeq = pkt.seq || 0;
+        const prevBg = state.gridBgImage;
+        const prevSprites = {};
+        (state.enemies || []).forEach(e => { if (e.customImage) prevSprites[e.id] = e.customImage; });
+        state = normalizeBattleState(pkt.state);
+        if (!state.gridBgImage && prevBg) state.gridBgImage = prevBg;
+        state.enemies.forEach(e => { if (!e.customImage && prevSprites[e.id]) e.customImage = prevSprites[e.id]; });
+        try { localStorage.setItem(STATE_STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+        renderAll();
+        if (activeSheetModal && !document.getElementById('modal-backdrop')?.classList.contains('hidden')) {
+          renderActiveSheetModal();
+        }
+      }
+    }
+
+    function handleIncomingChroniclerSync(pkt) {
+      if (!pkt || pkt.sender === CLIENT_ID || appMode !== 'dm') return;
+      if (pkt.type !== 'CHRONICLER_PROTAGONISTS_SYNC' || !Array.isArray(pkt.protagonists)) return;
+      if (pkt.jobLibrary && typeof pkt.jobLibrary === 'object') {
+        state.jobLibrary = { ...(state.jobLibrary || {}), ...pkt.jobLibrary };
+      }
+      let updated = 0, added = 0;
+      pkt.protagonists.forEach(p => {
+        const match = state.allies.find(a =>
+          (a.chroniclerId && a.chroniclerId === p.id) ||
+          a.id === p.id ||
+          String(a.name || '').trim().toLowerCase() === String(p.name || '').trim().toLowerCase()
+        );
+        if (match) {
+          match.chroniclerId = p.id;
+          match.name = p.name;
+          match.job = p.job;
+          match.jobLevel = p.jobLevel;
+          match.secondaryJob = p.secondaryJob;
+          match.secondaryJobLevel = p.secondaryJobLevel;
+          match.leaves = p.leaves;
+          match.exp = p.exp;
+          match.stats = { ...p.stats };
+          match.equipment = JSON.parse(JSON.stringify(p.equipment || createEmptyEquip()));
+          match.customSkills = JSON.parse(JSON.stringify(p.customSkills || []));
+          match.inventory = JSON.parse(JSON.stringify(p.inventory || []));
+          match.unlockedSupportSkills = JSON.parse(JSON.stringify(p.unlockedSupportSkills || []));
+          match.equippedSupportSkillIds = [...(p.equippedSupportSkillIds || [])];
+          const calc = calculateAllyBaseCombatStats(match);
+          match.maxHp = calc.maxHp; match.hp = Math.min(match.hp, match.maxHp);
+          match.maxSp = calc.maxSp; match.sp = Math.min(match.sp, match.maxSp);
+          updated++;
+        } else if (pkt.addMissing) {
+          const newAlly = normalizeBattleState({ allies: [{ ...p, chroniclerId: p.id, id: 'ally_' + p.id, x: 15, y: Math.min(9, state.allies.length * 2) }] }).allies[0];
+          const calc = calculateAllyBaseCombatStats(newAlly);
+          newAlly.maxHp = calc.maxHp; newAlly.hp = calc.maxHp;
+          newAlly.maxSp = calc.maxSp; newAlly.sp = calc.maxSp;
+          state.allies.push(newAlly);
+          added++;
+        }
+      });
+      if (updated > 0 || added > 0) {
+        persistState();
+        renderAll();
+        notify(`🔗 Chronicler Sync: ${updated} updated, ${added} added!`, 'emerald');
+      }
+    }
+
+    if (roomBC) roomBC.onmessage = (ev) => handleIncomingSyncPacket(ev.data);
+    if (chroniclerBC) chroniclerBC.onmessage = (ev) => handleIncomingChroniclerSync(ev.data);
+
+    function connectRoomSync(code) {
+      roomCode = normalizeOctoCode(code);
+      localStorage.setItem('octopath_room_code', roomCode);
+      if (mqttClient) { try { mqttClient.end(true); } catch (e) {} }
+      mqttConnected = false;
+      updateRoomBadge();
+      logSync(`Connecting to WSS Relay room ${roomCode}...`);
+
+      if (typeof mqtt !== 'undefined') {
+        try {
+          mqttClient = mqtt.connect('wss://broker.emqx.io:8084/mqtt', {
+            clientId: 'octo_bs_' + Math.random().toString(36).slice(2, 10),
+            clean: true,
+            reconnectPeriod: 4000
+          });
+          mqttClient.on('connect', () => {
+            mqttConnected = true;
+            mqttClient.subscribe(`octopath_ttrpg_room/${roomCode}`);
+            mqttClient.subscribe(`octopath_ttrpg_chronicler/${roomCode}`);
+            updateRoomBadge();
+            logSync(`Connected to WSS Relay (${roomCode})!`);
+            if (appMode === 'play') {
+              mqttClient.publish(`octopath_ttrpg_room/${roomCode}`, JSON.stringify({ type: 'REQUEST_STATE', sender: CLIENT_ID, roomCode }));
+            } else {
+              broadcastStateSync();
+            }
+          });
+          mqttClient.on('message', (topic, payload) => {
+            try {
+              const pkt = JSON.parse(payload.toString());
+              if (topic.startsWith('octopath_ttrpg_chronicler/')) handleIncomingChroniclerSync(pkt);
+              else handleIncomingSyncPacket(pkt);
+            } catch (e) {}
+          });
+          mqttClient.on('error', () => {
+            mqttConnected = false;
+            updateRoomBadge();
+            logSync('WSS Relay error — retrying...');
+          });
+        } catch (e) {}
+      }
+    }
+
+    function openRoomSyncModal() {
+      openModal(`
+        <div class="space-y-4 text-xs">
+          <div class="flex items-center justify-between border-b border-slate-800 pb-2">
+            <h3 class="font-cinzel text-base font-extrabold text-indigo-300">📡 Cross-Device Room Sync &amp; Chronicler Link</h3>
+            <button type="button" onclick="closeModal()" class="px-3 py-1 rounded bg-slate-800 text-white font-bold">✕ Close</button>
+          </div>
+          <div class="bg-slate-900 border border-slate-800 rounded-xl p-3.5 space-y-3">
+            <p class="text-slate-300">Share this <strong>Room Code</strong> with Play Mode devices or enter it in <strong>Campaign Chronicler → 🔗 Battle Link</strong>.</p>
+            <div class="flex flex-wrap items-center gap-2">
+              <input id="room-code-input" type="text" value="${escapeHtml(roomCode)}"
+                class="w-36 bg-slate-950 border border-indigo-500/50 rounded-lg px-3 py-1.5 text-center font-mono text-sm font-extrabold text-white uppercase" />
+              <button type="button" onclick="connectRoomSync(document.getElementById('room-code-input').value); openRoomSyncModal();"
+                class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold">🔗 Connect</button>
+              <button type="button" onclick="connectRoomSync(generateOctoCode()); openRoomSyncModal();"
+                class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-200 font-bold">🔄 New Code</button>
+              <button type="button" onclick="broadcastStateSync(); notify('Forced full room sync!','emerald');"
+                class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold">⚡ Push Now</button>
+            </div>
+            <div>
+              <div class="text-[10px] font-bold uppercase text-slate-400 mb-1">Live Connection Log</div>
+              <pre id="live-sync-log" class="bg-slate-950 border border-slate-800 rounded-lg p-2.5 font-mono text-[10.5px] text-emerald-300 max-h-36 overflow-y-auto whitespace-pre-wrap">${escapeHtml(syncLogLines.join('\n') || 'Waiting for connection...')}</pre>
+            </div>
+          </div>
+        </div>
+      `);
+    }
+
+    // =========================================================================
+    // MODE SWITCHING, PERSISTENCE & UTILITIES
+    // =========================================================================
+    function setAppMode(mode) {
+      appMode = mode === 'play' ? 'play' : 'dm';
+      localStorage.setItem('octopath_battle_app_mode', appMode);
+      const hubLink = document.getElementById('hub-back-link');
+      if (hubLink) hubLink.href = `index.html?mode=${encodeURIComponent(appMode)}&room=${encodeURIComponent(roomCode)}`;
+      const dmBtn = document.getElementById('btn-mode-dm');
+      const playBtn = document.getElementById('btn-mode-play');
+      const statusTxt = document.getElementById('mode-status-text');
+      if (dmBtn) dmBtn.className = appMode === 'dm' ? 'px-2.5 py-1 rounded-lg font-extrabold bg-amber-500 text-slate-950 shadow transition' : 'px-2.5 py-1 rounded-lg font-bold text-slate-300 hover:text-white transition';
+      if (playBtn) playBtn.className = appMode === 'play' ? 'px-2.5 py-1 rounded-lg font-extrabold bg-sky-500 text-slate-950 shadow transition' : 'px-2.5 py-1 rounded-lg font-bold text-slate-300 hover:text-white transition';
+      if (statusTxt) statusTxt.textContent = appMode === 'dm' ? 'DM Mode (Full Control)' : 'Play Mode (Enemy HP & Stats Hidden)';
+
+      const dmOnlyIds = ['btn-next-round', 'btn-maps-modal', 'btn-jobs-modal', 'btn-import-sheet', 'btn-add-enemy', 'btn-add-ally', 'btn-team-status-enemy', 'btn-team-status-ally', 'dm-board-quick-tools', 'turn-order-controls'];
+      dmOnlyIds.forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.classList.toggle('hidden', appMode === 'play');
+      });
+
+      if (appMode === 'play' && mqttClient && mqttConnected) {
+        mqttClient.publish(`octopath_ttrpg_room/${roomCode}`, JSON.stringify({ type: 'REQUEST_STATE', sender: CLIENT_ID, roomCode }));
+      }
+      renderAll();
+    }
+
+    function persistState() {
+      try { localStorage.setItem(STATE_STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+      broadcastStateSync();
+    }
+
+    function renderAll() {
+      const rb = document.getElementById('round-badge');
+      if (rb) rb.textContent = `ROUND ${state.round || 1}`;
+      renderTacticalGrid();
+      renderPartyAndEnemies();
+      renderTurnOrder();
+    }
+
+    function openModal(html) {
+      const b = document.getElementById('modal-backdrop');
+      const c = document.getElementById('modal-content');
+      if (!b || !c) return;
+      c.innerHTML = html;
+      b.classList.remove('hidden');
+    }
+
+    function closeModal() {
+      document.getElementById('modal-backdrop')?.classList.add('hidden');
+      activeSheetModal = null;
+      activeQuickStatusTarget = null;
+    }
+
+    function downloadJSON(payload, slug) {
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${slug}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    let toastTimer = null;
+    function notify(msg, tone = 'amber') {
+      const el = document.getElementById('toast-banner');
+      if (!el) return;
+      const styles = {
+        amber: 'bg-slate-900 border-amber-400 text-amber-200',
+        emerald: 'bg-emerald-950 border-emerald-400 text-emerald-200',
+        rose: 'bg-rose-950 border-rose-400 text-rose-200'
+      };
+      el.className = 'fixed bottom-4 right-4 z-50 px-4 py-2.5 rounded-xl border text-xs font-bold shadow-2xl ' + (styles[tone] || styles.amber);
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.add('hidden'), 3200);
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      setAppMode(appMode);
+      connectRoomSync(roomCode);
+    });
+  </script>
+</body>
+</html>
